@@ -1,87 +1,107 @@
-/* StarDissect 管理面与报告站共用的颜色、字号和形状变量。 */
+/* StarDissect 管理面与纯静态报告站共用的设计令牌（Refactoring UI WCAG AA 校验） */
 :root {
-  --sd-font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  --sd-font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  --sd-font-body: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --sd-font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
 
-  --sd-bg: #f6f8fa;
+  /* 共享冷石板中性灰底座 */
+  --sd-bg: #f7fbfd;
   --sd-surface: #ffffff;
-  --sd-elevated: #f0f2f4;
-  --sd-border: rgba(31, 35, 40, 0.12);
-  --sd-border-strong: rgba(31, 35, 40, 0.22);
-  --sd-text: #20242a;
-  --sd-text-2: #515963;
-  --sd-text-3: #68717c;
-  --sd-accent: #875b1b;
-  --sd-accent-hover: #754c15;
-  --sd-accent-strong: #63400f;
-  --sd-accent-soft: rgba(135, 91, 27, 0.08);
-  --sd-focus: rgba(135, 91, 27, 0.42);
-  --sd-error: #b42318;
-  --sd-ev-source: #1a7f37;
-  --sd-ev-author: #0969da;
-  --sd-ev-infer: #875b1b;
-  --sd-ev-external: #8250df;
-  --sd-ev-unknown: #68717c;
-  --sd-overlay: rgba(31, 35, 40, 0.45);
-  --sd-code-bg: #f1f3f5;
-  --sd-width: 74ch;
-  --sd-font-size: 16.5px;
-  --sd-line-height: 1.8;
-  --sd-gap: 20px;
-  --sd-radius-card: 8px;
-  --sd-radius-control: 6px;
+  --sd-elevated: #eef3f6;
+  --sd-border: rgba(36, 37, 51, 0.09);
+  --sd-border-strong: rgba(36, 37, 51, 0.18);
+  --sd-text: #242533;
+  --sd-text-2: #4b5060;
+  --sd-text-3: #5f6576;
+
+  /* 古铜金 Warm Bronze（WCAG AA: #8a5a19 on #fff = 5.90:1） */
+  --sd-accent: #8a5a19;
+  --sd-accent-hover: #774110;
+  --sd-accent-strong: #642a07;
+  --sd-accent-soft: #fffdeb;
+  --sd-accent-soft-text: #642a07;
+  --sd-accent-on-solid: #ffffff;
+  --sd-focus: rgba(138, 90, 25, 0.36);
+
+  --sd-error: #b12525;
+  --sd-ev-source: #18794e;
+  --sd-ev-author: #0e7c7b;
+  --sd-ev-infer: #8a5a19;
+  --sd-ev-external: #6d40b8;
+  --sd-ev-unknown: #5f6576;
+
+  --sd-overlay: rgba(18, 19, 30, 0.45);
+  --sd-code-bg: #eef2f6;
+  --sd-header-bg: rgba(247, 251, 253, 0.86);
+  --sd-shadow-xs: 0 1px 2px rgba(18, 19, 30, 0.04);
+  --sd-shadow-sm: 0 1px 3px rgba(18, 19, 30, 0.06), 0 1px 2px rgba(18, 19, 30, 0.04);
+
+  --sd-width: 72ch;
+  --sd-font-size: 16px;
+  --sd-line-height: 1.75;
+  --sd-gap: 24px;
+  --sd-radius-card: 12px;
+  --sd-radius-control: 8px;
   color-scheme: light;
 }
 
 :root[data-theme="dark"],
 :root.dark {
-  --sd-bg: #1b1b1f;
-  --sd-surface: #202127;
-  --sd-elevated: #292a30;
-  --sd-border: rgba(255, 255, 255, 0.12);
-  --sd-border-strong: rgba(255, 255, 255, 0.22);
-  --sd-text: #e6e8eb;
-  --sd-text-2: #b2b6bd;
-  --sd-text-3: #8b9098;
-  --sd-accent: #d5a052;
-  --sd-accent-hover: #e0ad62;
-  --sd-accent-strong: #c28d40;
-  --sd-accent-soft: rgba(213, 160, 82, 0.12);
-  --sd-focus: rgba(213, 160, 82, 0.5);
-  --sd-error: #ff8f87;
-  --sd-ev-source: #4ade80;
-  --sd-ev-author: #58a6ff;
-  --sd-ev-infer: #d5a052;
-  --sd-ev-external: #d2a8ff;
-  --sd-ev-unknown: #8b9098;
+  --sd-bg: #12131e;
+  --sd-surface: #1a1c28;
+  --sd-elevated: #242533;
+  --sd-border: rgba(212, 222, 226, 0.09);
+  --sd-border-strong: rgba(212, 222, 226, 0.18);
+  --sd-text: #f7fbfd;
+  --sd-text-2: #b3c0c6;
+  --sd-text-3: #939ea9;
+
+  /* 古铜金深色（WCAG AA: #dfc468 on #12131e = 10.75:1） */
+  --sd-accent: #dfc468;
+  --sd-accent-hover: #faee9e;
+  --sd-accent-strong: #be9236;
+  --sd-accent-soft: #3b0e00;
+  --sd-accent-soft-text: #faee9e;
+  --sd-accent-on-solid: #12131e;
+  --sd-focus: rgba(223, 196, 104, 0.42);
+
+  --sd-error: #f37fa6;
+  --sd-ev-source: #68d6bc;
+  --sd-ev-author: #5cdddd;
+  --sd-ev-infer: #dfc468;
+  --sd-ev-external: #c4a5ff;
+  --sd-ev-unknown: #939ea9;
+
   --sd-overlay: rgba(0, 0, 0, 0.62);
-  --sd-code-bg: #202127;
+  --sd-code-bg: #202332;
+  --sd-header-bg: rgba(18, 19, 30, 0.86);
+  --sd-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --sd-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24);
   color-scheme: dark;
 }
 
 :root[data-theme="light"][data-contrast="1"],
 :root[data-reader-contrast="1"] {
-  --sd-text: #111418;
-  --sd-text-2: #30363d;
-  --sd-text-3: #535d68;
-  --sd-border-strong: rgba(31, 35, 40, 0.32);
+  --sd-text: #12131e;
+  --sd-text-2: #242533;
+  --sd-text-3: #4b5060;
+  --sd-border-strong: rgba(36, 37, 51, 0.32);
 }
 
 :root[data-theme="dark"][data-contrast="1"],
 :root.dark[data-reader-contrast="1"] {
   --sd-text: #ffffff;
-  --sd-text-2: #e6e8eb;
-  --sd-text-3: #c1c7ce;
-  --sd-border-strong: rgba(255, 255, 255, 0.34);
+  --sd-text-2: #e6ecf0;
+  --sd-text-3: #b3c0c6;
+  --sd-border-strong: rgba(212, 222, 226, 0.34);
 }
 
 :root[data-width="narrow"],
-:root[data-reader-width="narrow"] { --sd-width: 62ch; }
+:root[data-reader-width="narrow"] { --sd-width: 60ch; }
 :root[data-width="wide"],
-:root[data-reader-width="wide"] { --sd-width: 90ch; }
+:root[data-reader-width="wide"] { --sd-width: 86ch; }
 :root[data-lh="1.6"],
 :root[data-reader-lh="1.6"] { --sd-line-height: 1.6; }
 :root[data-lh="2.0"],
-:root[data-reader-lh="2.0"] { --sd-line-height: 2; }
+:root[data-reader-lh="2.0"] { --sd-line-height: 2.0; }
 
-::selection { background: var(--sd-accent-soft); color: var(--sd-text); }
+::selection { background: var(--sd-accent-soft); color: var(--sd-accent-soft-text); }
