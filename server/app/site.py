@@ -95,8 +95,14 @@ def _render_report_page(row) -> str:
         )
         toc_html = f'<section class="side-card"><div class="side-title">章节目录</div><ul class="toc-list">{links}</ul></section>'
 
+    toc_rail = (
+        f'<aside class="reader-toc-rail" aria-label="章节目录">{toc_html}</aside>'
+        if toc_html
+        else '<aside class="reader-toc-rail" aria-label="章节目录"></aside>'
+    )
+
     sidebar = (
-        '<aside class="reader-sidebar" aria-label="报告信息与目录">'
+        '<aside class="reader-sidebar" aria-label="报告信息">'
         '<section class="side-card">'
         '<div class="side-title">报告元信息</div>'
         '<div class="meta-list">'
@@ -122,7 +128,6 @@ def _render_report_page(row) -> str:
         '<option value="1.75">行高：舒适 (1.75)</option>'
         '<option value="2.0">行高：宽松 (2.0)</option>'
         "</select></div></section>"
-        f"{toc_html}"
         "</aside>"
     )
 
@@ -130,6 +135,7 @@ def _render_report_page(row) -> str:
         '<div class="reader-shell">'
         f"{sidebar}"
         f'<main class="article-card"><article class="prose">{article_html}</article></main>'
+        f"{toc_rail}"
         "</div>"
     )
     return _page_shell(f"{full_name} v{version_no} · StarDissect", body, active_nav="reports")
