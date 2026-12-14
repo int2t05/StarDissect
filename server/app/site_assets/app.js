@@ -6,8 +6,8 @@
   const READER_KEY = 'sd-reader';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
-  const json = (url, options) =>
-    fetch(url, options).then((r) => {
+  const json = (url, options = {}) =>
+    fetch(url, { cache: 'no-store', ...options }).then((r) => {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return r.json();
     });
@@ -67,7 +67,7 @@
   if (listing) {
     const rows = $$('[data-row]', listing);
     const months = $$('[data-month]', listing);
-    const flags = new Map(rows.map((r) => [r.dataset.id, { read: r.dataset.read === '1', favorited: false }]));
+    const flags = new Map(rows.map((r) => [r.dataset.id, { read: r.dataset.read === '1', favorited: r.dataset.fav === '1' }]));
     const view = { filter: 'all', active: -1 };
 
     const visibleRows = () => rows.filter((r) => !r.classList.contains('is-hidden'));
@@ -129,17 +129,20 @@
       paintFilter();
     }));
 
-    // 已读/收藏以库为准:构建时的标记可能已过期
-    json('/api/entries')
-      .then((entries) => {
-        entries.forEach((e) => {
-          const f = flags.get(String(e.id));
-          if (f) { f.read = !!e.read; f.favorited = !!e.favorited; }
-        });
-        paintFlags();
-        paintFilter();
-      })
-      .catch(() => { /* 降级:沿用构建时的已读标记 */ });
+    // 已读/收藏以库为准:构建时的标记可能已过期,且浏览器后退(bfcache)时重新拉取
+    const syncEntries = () =>
+      json('/api/entries')
+        .then((entries) => {
+          entries.forEach((e) => {
+            const f = flags.get(String(e.id));
+            if (f) { f.read = !!e.read; f.favorited = !!e.favorited; }
+          });
+          paintFlags();
+          paintFilter();
+        })
+        .catch(() => { /* 降级:沿用构建时的已读标记 */ });
+    syncEntries();
+    window.addEventListener('pageshow', (e) => { if (e.persisted) syncEntries(); });
 
     /* ---- 流水线进度:有任务在排队/生成时显示数量,有新报告时刷新页面 ---- */
     const total = rows.length;
@@ -337,30 +340,37 @@
     // 报告 id 取自路径 /reports/{slug}/{id}/
     const id = location.pathname.split('/').filter((p) => /^\d+$/.test(p)).pop();
 
-    /* ---- 已读 / 收藏:以库为准,写库失败则回滚 ---- */
+    /* ---- 已读 / 收藏:以库为准,写库失败则回滚(aria-pressed 严格使用 true/false 与 CSS 匹配) ---- */
+    const setPressed = (btn, on) => {
+      if (!btn) return;
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    };
     const bindToggle = (sel, field) => {
       const btn = $(sel);
       if (!btn || !id) return;
       btn.addEventListener('click', async () => {
-        const on = btn.getAttribute('aria-pressed') !== '1';
-        btn.setAttribute('aria-pressed', on ? '1' : '0');
+        const on = btn.getAttribute('aria-pressed') !== 'true';
+        setPressed(btn, on);
         try {
           await patchState(id, { [field]: on });
         } catch {
-          btn.setAttribute('aria-pressed', on ? '0' : '1');
+          setPressed(btn, !on);
         }
       });
     };
     bindToggle('[data-read-toggle]', 'read');
     bindToggle('[data-fav-toggle]', 'favorited');
-    if (id) {
+    const syncState = () => {
+      if (!id) return;
       json(`/api/reports/${id}/state`)
         .then((s) => {
-          $('[data-read-toggle]')?.setAttribute('aria-pressed', s.read ? '1' : '0');
-          $('[data-fav-toggle]')?.setAttribute('aria-pressed', s.favorited ? '1' : '0');
+          setPressed($('[data-read-toggle]'), !!s.read);
+          setPressed($('[data-fav-toggle]'), !!s.favorited);
         })
         .catch(() => { /* 取不到就沿用构建时的标记 */ });
-    }
+    };
+    syncState();
+    window.addEventListener('pageshow', (e) => { if (e.persisted) syncState(); });
 
     /* ---- 删除报告:点两次确认;后端连同仓库列表里的对应项一起删 ---- */
     const del = $('[data-delete-report]');
@@ -437,21 +447,22 @@
         .catch(() => {});
     }
 
-    /* ---- 右侧大纲卡片拖拽拉升宽度（双击恢复默认） ---- */
-    const rail = $('.rail');
-    if (rail) {
-      const RAIL_KEY = 'sd-rail-right';
+    /* ---- 左右侧栏卡片拖拽拉升宽度（双击恢复默认） ---- */
+    const attachRailResize = (rail, side, cssVar, storageKey, defaultW, minW, maxW) => {
+      if (!rail) return;
       try {
-        const saved = Number(localStorage.getItem(RAIL_KEY) || '');
-        if (saved >= 150 && saved <= 380) root.style.setProperty('--sd-rail-right', `${saved}px`);
+        const saved = Number(localStorage.getItem(storageKey) || '');
+        if (saved >= minW && saved <= maxW) root.style.setProperty(cssVar, `${saved}px`);
       } catch { /* ignore */ }
       const handle = document.createElement('div');
-      handle.className = 'rail-resizer';
-      handle.title = '拖动调整大纲宽度（双击恢复默认）';
+      handle.className = `rail-resizer rail-resizer--${side}`;
+      handle.setAttribute('role', 'separator');
+      handle.setAttribute('aria-orientation', 'vertical');
+      handle.title = '拖动调整宽度（双击恢复默认）';
       rail.appendChild(handle);
       handle.addEventListener('dblclick', () => {
-        root.style.setProperty('--sd-rail-right', '196px');
-        try { localStorage.setItem(RAIL_KEY, '196'); } catch { /* ignore */ }
+        root.style.setProperty(cssVar, `${defaultW}px`);
+        try { localStorage.removeItem(storageKey); } catch { /* ignore */ }
       });
       handle.addEventListener('pointerdown', (e) => {
         if (e.button !== 0) return;
@@ -460,21 +471,27 @@
         const startW = rail.getBoundingClientRect().width;
         handle.classList.add('is-resizing');
         document.body.classList.add('is-resizing-rail');
+        handle.setPointerCapture(e.pointerId);
         const onMove = (ev) => {
-          const next = Math.round(Math.min(380, Math.max(150, startW + (startX - ev.clientX))));
-          root.style.setProperty('--sd-rail-right', `${next}px`);
+          const delta = side === 'left' ? ev.clientX - startX : startX - ev.clientX;
+          const next = Math.round(Math.min(maxW, Math.max(minW, startW + delta)));
+          root.style.setProperty(cssVar, `${next}px`);
         };
         const onUp = () => {
           handle.classList.remove('is-resizing');
           document.body.classList.remove('is-resizing-rail');
-          window.removeEventListener('pointermove', onMove);
-          window.removeEventListener('pointerup', onUp);
-          const current = Math.round(rail.getBoundingClientRect().width);
-          try { localStorage.setItem(RAIL_KEY, String(current)); } catch { /* ignore */ }
+          handle.removeEventListener('pointermove', onMove);
+          handle.removeEventListener('pointerup', onUp);
+          handle.removeEventListener('pointercancel', onUp);
+          const cur = Math.round(rail.getBoundingClientRect().width);
+          try { localStorage.setItem(storageKey, String(cur)); } catch { /* ignore */ }
         };
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
+        handle.addEventListener('pointermove', onMove);
+        handle.addEventListener('pointerup', onUp);
+        handle.addEventListener('pointercancel', onUp);
       });
-    }
+    };
+    attachRailResize($('.rail-left'), 'left', '--sd-rail-left', 'sd-rail-left', 204, 160, 360);
+    attachRailResize($('.rail-right'), 'right', '--sd-rail-right', 'sd-rail-right', 196, 150, 380);
   }
 })();

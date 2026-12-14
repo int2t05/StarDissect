@@ -50,15 +50,26 @@ ICON_MOON = (
     '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>'
 )
 
-# 五板块的编号与名称:报告主章节标题以「0N」开头即视为覆盖该板块
+# 六大原理模块(对应知识库 01-06):支持新版「【模块】标题」、旧版「0N 板块名」及无前缀标题关键词兜底
 SECTIONS = (
-    ("01", "编程语言与代码品味"),
-    ("02", "系统架构与计算机底层"),
-    ("03", "AI 与大模型工程"),
-    ("04", "产品思维与 UI/UX 设计"),
-    ("05", "开发工具与工程环境"),
+    ("01", "语言", "编程语言与代码品味"),
+    ("02", "架构", "系统架构与计算机底层"),
+    ("03", "AI", "AI 与大模型工程"),
+    ("04", "产品", "产品思维与 UI/UX 设计"),
+    ("05", "工具", "开发工具与工程环境"),
+    ("06", "科研", "科研思维与方法论"),
 )
-_COVER_RE = re.compile(r"^0([1-5])(?:\s|$)")
+_COVER_NUM_RE = re.compile(r"^0([1-6])(?:\s|$)")
+_COVER_TAG_RE = re.compile(r"^[【\[]\s*(语言|架构|AI|产品|工具|科研)\s*[】\]]", re.IGNORECASE)
+_TAG_TO_NUM = {short.upper(): num for num, short, _ in SECTIONS}
+_KEYWORD_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("03", ("ai", "llm", "rag", "agent", "mcp", "prompt", "embedding", "模型", "大模型", "智能体", "推理", "微调", "上下文")),
+    ("02", ("架构", "底层", "存储", "分布式", "协议", "内核", "并发", "缓存", "数据流", "状态", "网络", "图编排", "沙箱", "隔离", "引擎")),
+    ("01", ("语言", "类型", "编译", "内存", "代码", "抽象", "泛型", "所有权", "语法", "品味")),
+    ("04", ("产品", "ui", "ux", "交互", "界面", "排版", "设计", "体验", "渲染", "编辑器", "阅读")),
+    ("05", ("工具", "cli", "终端", "构建", "打包", "部署", "运维", "环境", "依赖", "插件", "扩展", "脚本", "docker")),
+    ("06", ("科研", "论文", "实验", "基准", "评测", "消融", "统计", "假设", "方法论")),
+)
 
 
 def repo_slug(full_name: str) -> str:
@@ -103,19 +114,38 @@ def _page_shell(title: str, body_html: str) -> str:
 
 
 def _coverage(sections: list[dict]) -> set[str]:
-    """报告覆盖了哪些板块:返回 {"01", …, "05"} 里的编号。"""
-    return {f"0{m.group(1)}" for s in sections if (m := _COVER_RE.match(s["title"].strip()))}
+    """报告覆盖了哪些原理模块:返回 {"01", …, "06"} 里的编号。"""
+    found: set[str] = set()
+    for s in sections:
+        if s.get("level", 2) != 2:
+            continue
+        title = s["title"].strip()
+        if title == "项目定位":
+            continue
+        if m := _COVER_NUM_RE.match(title):
+            found.add(f"0{m.group(1)}")
+        elif m := _COVER_TAG_RE.match(title):
+            found.add(_TAG_TO_NUM[m.group(1).upper()])
+        else:
+            low = title.lower()
+            for num, words in _KEYWORD_HINTS:
+                if any(w in low for w in words):
+                    found.add(num)
+                    break
+    return found
 
 
 def _cover_chips(covered: set[str], *, large: bool = False) -> str:
-    """五板块覆盖条:命中的板块点亮,未涉及的留空——一眼看出这份报告讲了什么。"""
+    """原理模块标签:首页只展示命中的模块(干净直观),报告页展示命中的模块全称提示。"""
     cls = "cover cover-lg" if large else "cover"
     chips = "".join(
-        f'<span class="cover-chip{" is-on" if num in covered else ""}" title="{num} {name}'
-        f'{"(本报告涉及)" if num in covered else "(本报告未涉及)"}">{num}</span>'
-        for num, name in SECTIONS
+        f'<span class="cover-chip is-on" data-mod="{num}" title="{num} {name}(本报告涉及)">{short}</span>'
+        for num, short, name in SECTIONS
+        if num in covered
     )
-    return f'<span class="{cls}" aria-label="五板块覆盖">{chips}</span>'
+    if not chips:
+        return ""
+    return f'<span class="{cls}" aria-label="涉及原理模块">{chips}</span>'
 
 
 def _toc_items(sections: list[dict]) -> str:
@@ -142,32 +172,53 @@ def _report_page(entry: dict, newer: dict | None, older: dict | None) -> str:
                 f'<span class="pager-name">{before}{_esc(t["full_name"])}{after}</span></a>')
 
     body = f"""<div class="reader">
+  <aside class="rail rail-left" aria-label="工具与信息">
+    <a class="back" href="/reports/">← 全部报告</a>
+    <div class="tool-section" role="group" aria-label="报告操作">
+      <p class="tool-title">报告操作</p>
+      <div class="tool-actions">
+        <button class="btn btn-sm" type="button" data-read-toggle aria-pressed="{'true' if row['read'] else 'false'}">已读</button>
+        <button class="btn btn-sm" type="button" data-fav-toggle aria-pressed="{'true' if row['favorited'] else 'false'}">收藏</button>
+        <a class="btn btn-sm" href="/api/reports/{row["id"]}/export">导出</a>
+        <button class="btn btn-sm btn-danger" type="button" data-delete-report>删除</button>
+      </div>
+    </div>
+    <div class="tool-section" role="group" aria-label="阅读排版">
+      <p class="tool-title">阅读排版</p>
+      <div class="tool-row">
+        <span class="tool-label">字号</span>
+        <div class="tool-font">
+          <button class="btn btn-sm" type="button" data-font-dec aria-label="减小字号">A−</button>
+          <span class="ctrl-value num" data-font-value>17</span>
+          <button class="btn btn-sm" type="button" data-font-inc aria-label="增大字号">A+</button>
+        </div>
+      </div>
+      <label class="tool-row">
+        <span class="tool-label">行宽</span>
+        <select class="select" data-width-select aria-label="行宽">
+          <option value="narrow">偏窄</option><option value="normal">标准</option><option value="wide">偏宽</option>
+        </select>
+      </label>
+      <label class="tool-row">
+        <span class="tool-label">行高</span>
+        <select class="select" data-lh-select aria-label="行高">
+          <option value="1.6">紧凑</option><option value="1.8">舒适</option><option value="2.0">宽松</option>
+        </select>
+      </label>
+    </div>
+    <dl class="meta">
+      <div><dt>语言</dt><dd>{_esc(language)}</dd></div>
+      <div><dt>基线</dt><dd class="mono">{_esc(str(row["commit_anchor"] or "")[:7] or "-")}</dd></div>
+      <div><dt>生成</dt><dd class="num">{_esc(str(row["created_at"] or "")[:10] or "-")}</dd></div>
+    </dl>
+  </aside>
+
   <main class="article">
     <article class="sheet">
       <header class="article-head">
-        <a class="back" href="/reports/">← 全部报告</a>
         <p class="kicker">{_esc(language)} · {_esc(str(row["created_at"] or "")[:10] or "-")}</p>
         <h1 class="article-title"><a href="https://github.com/{_esc(full_name)}" target="_blank" rel="noopener noreferrer">{_esc(full_name)}</a></h1>
         <p class="article-tagline">{_esc(meta.get("tagline") or row["description"] or "")}</p>
-        <div class="article-bar">
-          <div class="bar-group" role="group" aria-label="阅读排版">
-            <button class="btn btn-sm" type="button" data-font-dec aria-label="减小字号">A−</button>
-            <span class="ctrl-value num" data-font-value>17</span>
-            <button class="btn btn-sm" type="button" data-font-inc aria-label="增大字号">A+</button>
-            <select class="select" data-width-select aria-label="行宽">
-              <option value="narrow">偏窄</option><option value="normal">标准</option><option value="wide">偏宽</option>
-            </select>
-            <select class="select" data-lh-select aria-label="行高">
-              <option value="1.6">紧凑</option><option value="1.8">舒适</option><option value="2.0">宽松</option>
-            </select>
-          </div>
-          <div class="bar-group" role="group" aria-label="报告操作">
-            <button class="btn btn-sm" type="button" data-read-toggle aria-pressed="{1 if row["read"] else 0}">已读</button>
-            <button class="btn btn-sm" type="button" data-fav-toggle aria-pressed="{1 if row["favorited"] else 0}">收藏</button>
-            <a class="btn btn-sm" href="/api/reports/{row["id"]}/export">导出</a>
-            <button class="btn btn-sm btn-danger" type="button" data-delete-report>删除</button>
-          </div>
-        </div>
         {_cover_chips(entry["covered"], large=True)}
       </header>
       <details class="toc-inline">
@@ -182,16 +233,11 @@ def _report_page(entry: dict, newer: dict | None, older: dict | None) -> str:
     </nav>
   </main>
 
-  <aside class="rail" aria-label="本页大纲">
+  <aside class="rail rail-right" aria-label="本页大纲">
     <nav class="toc">
       <p class="toc-title">本页大纲</p>
       <ul class="toc-list">{toc}</ul>
     </nav>
-    <dl class="meta">
-      <div><dt>语言</dt><dd>{_esc(language)}</dd></div>
-      <div><dt>基线</dt><dd class="mono">{_esc(str(row["commit_anchor"] or "")[:7] or "-")}</dd></div>
-      <div><dt>生成</dt><dd class="num">{_esc(str(row["created_at"] or "")[:10] or "-")}</dd></div>
-    </dl>
   </aside>
 </div>
 <a class="resume is-hidden" data-resume href="#">继续上次阅读</a>"""
@@ -209,7 +255,7 @@ def _home_page(entries: list[dict]) -> str:
         blocks = []
         for month, items in groups.items():
             rows = "".join(
-                f'<li class="row-item" data-row data-id="{e["row"]["id"]}" data-read="{1 if e["row"]["read"] else 0}">'
+                f'<li class="row-item" data-row data-id="{e["row"]["id"]}" data-name="{_esc(e["row"]["full_name"])}" data-read="{1 if e["row"]["read"] else 0}" data-fav="{1 if e["row"]["favorited"] else 0}">'
                 f'<a class="row" href="/reports/{_esc(repo_slug(e["row"]["full_name"]))}/{e["row"]["id"]}/">'
                 f'<span class="row-main"><span class="row-name"><span class="dot" data-dot></span>'
                 f'{_esc(e["row"]["full_name"])}</span>'

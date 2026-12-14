@@ -36,7 +36,8 @@
   --sd-shadow-pop: 0 12px 32px rgba(18, 19, 30, 0.14);
 
   /* 阅读正文:版心宽屏铺展,字号/行高/行宽由阅读设置覆盖 */
-  --sd-page-max: min(1680px, 96vw);
+  --sd-page-max: min(1720px, 96vw);
+  --sd-rail-left: 204px;
   --sd-rail-right: 196px;
   --sd-width: min(1120px, 100%);
   --sd-font-size: 17px;

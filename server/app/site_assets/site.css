@@ -77,16 +77,23 @@ kbd {
 .row-tagline { font-size: var(--sd-text-sm); color: var(--sd-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-meta { display: flex; flex: none; align-items: center; gap: 14px; font-size: var(--sd-text-sm); color: var(--sd-text-3); }
 
-/* 五板块覆盖条:命中点亮,未涉及留空 */
-.cover { display: inline-flex; gap: 3px; }
+/* 原理模块标签:清晰展示本报告涉及的原理维度 */
+.cover { display: inline-flex; flex-wrap: wrap; gap: 5px; }
 .cover-chip {
-  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 18px;
-  border-radius: 3px; background: var(--sd-elevated); color: var(--sd-text-3);
-  font-family: var(--sd-font-mono); font-size: 10px; opacity: 0.55;
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 22px; padding: 0 8px;
+  border-radius: 999px; border: 1px solid var(--sd-border);
+  background: var(--sd-elevated); color: var(--sd-text-3);
+  font-size: 11px; font-weight: 500; line-height: 1; white-space: nowrap;
 }
-.cover-chip.is-on { background: var(--sd-accent-soft); color: var(--sd-accent-soft-text); font-weight: 600; opacity: 1; }
-.cover-lg { gap: 5px; }
-.cover-lg .cover-chip { width: 34px; height: 24px; border-radius: 4px; font-size: var(--sd-text-xs); }
+.cover-chip.is-on {
+  background: var(--sd-accent-soft);
+  border-color: color-mix(in srgb, var(--sd-accent) 32%, transparent);
+  color: var(--sd-accent-soft-text);
+  font-weight: 600;
+}
+.cover-lg { gap: 6px; }
+.cover-lg .cover-chip { height: 26px; padding: 0 11px; font-size: var(--sd-text-xs); }
 
 .empty { padding: 40px 0; text-align: center; color: var(--sd-text-3); }
 
@@ -101,9 +108,10 @@ kbd {
 .help-panel h2 { margin-bottom: 10px; font-size: var(--sd-text-lg); }
 .help-panel p + p { margin-top: 8px; }
 
-/* ---------- 报告页:卡片式侧栏(支持拖拽拉升)+ 宽屏正文卡片 ---------- */
+/* ---------- 报告页:左侧工具栏卡片 + 宽屏正文卡片 + 右侧大纲卡片(左右均可拖拽拉升) ---------- */
 .reader {
-  display: grid; grid-template-columns: minmax(0, 1fr) var(--sd-rail-right); gap: 28px; align-items: start;
+  display: grid; grid-template-columns: var(--sd-rail-left) minmax(0, 1fr) var(--sd-rail-right);
+  gap: 24px; align-items: start;
   max-width: var(--sd-page-max); margin: 0 auto; padding: 28px 20px 88px;
 }
 .rail {
@@ -117,9 +125,11 @@ kbd {
   box-shadow: 0 1px 3px rgba(18, 19, 30, 0.05);
 }
 .rail-resizer {
-  position: absolute; top: 14px; bottom: 14px; left: 0; width: 10px;
+  position: absolute; top: 14px; bottom: 14px; width: 10px;
   cursor: col-resize; z-index: 5; touch-action: none;
 }
+.rail-resizer--left { right: 0; }
+.rail-resizer--right { left: 0; }
 .rail-resizer::after {
   content: ""; position: absolute; top: 50%; left: 50%; width: 3px; height: 36px;
   transform: translate(-50%, -50%); border-radius: 999px; background: var(--sd-border-strong);
@@ -130,6 +140,25 @@ kbd {
 .rail-resizer.is-resizing::after { opacity: 1; background: var(--sd-accent); }
 body.is-resizing-rail { cursor: col-resize; user-select: none; }
 @media (max-width: 1180px) { .rail-resizer { display: none; } }
+
+.tool-section {
+  margin-top: 16px; padding-top: 14px;
+  border-top: 1px solid var(--sd-border);
+  display: grid; gap: 8px;
+}
+.tool-title {
+  font-size: var(--sd-text-xs); font-weight: 600;
+  letter-spacing: 0.08em; color: var(--sd-text-3);
+}
+.tool-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.tool-actions .btn { width: 100%; }
+.tool-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: var(--sd-text-xs); color: var(--sd-text-2);
+}
+.tool-label { flex: none; color: var(--sd-text-3); }
+.tool-font { display: inline-flex; align-items: center; gap: 4px; }
+.tool-row .select { min-height: 26px; padding: 2px 6px; font-size: var(--sd-text-xs); }
 .meta {
   display: grid; gap: 6px; margin: 20px 0 0; padding-top: 16px;
   border-top: 1px solid var(--sd-border); font-size: var(--sd-text-xs);
@@ -242,8 +271,9 @@ body.is-resizing-rail { cursor: col-resize; user-select: none; }
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 1180px) {
-  .reader { grid-template-columns: minmax(0, 1fr); }
-  .rail { display: none; }
+  .reader { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .rail-right { display: none; }
+  .rail-left { position: static; max-height: none; }
   .toc-inline { display: block; }
 }
 @media (max-width: 900px) {

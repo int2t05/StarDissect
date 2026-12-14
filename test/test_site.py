@@ -47,14 +47,14 @@ def test_build_site_writes_static_report_and_assets(db, dist_dir):
     assert "o/demo" in page and "aaaaaaa" in page and "一句话定位" in page
     assert 'id="sec-0"' in page and 'class="mermaid"' in page
     assert "example.com/post" not in page and "<details class=\"ev" not in page  # 依据块不渲染
-    # 正文占主体:没有左栏,阅读设置与操作收进标题下的工具条,右侧只留一条大纲
-    assert "rail-left" not in page and page.count('<aside class="rail"') == 1
-    assert 'class="article-bar"' in page and "data-font-dec" in page and "data-delete-report" in page
+    # 三栏布局:左栏放阅读排版与报告操作,中间宽幅正文,右侧大纲
+    assert 'class="rail rail-left"' in page and 'class="rail rail-right"' in page
+    assert "data-font-dec" in page and "data-delete-report" in page
     assert 'href="#sec-1"' in page  # 大纲锚点
-    # 五板块覆盖条:01 与 05 点亮,其余留空
+    # 原理模块标签:只展示本报告涉及的模块(语言、工具),不再展示未涉及的灰块
     assert page.count('class="cover-chip is-on"') == 2
-    assert "01 编程语言与代码品味(本报告涉及)" in page and "03 AI 与大模型工程(本报告未涉及)" in page
-    assert "data-delete-report" in page and "data-read-toggle" in page
+    assert "01 编程语言与代码品味(本报告涉及)" in page and ">语言<" in page and ">工具<" in page
+    assert "data-delete-report" in page and 'data-read-toggle aria-pressed="false"' in page
     for asset in ("tokens.css", "shell.css", "site.css", "app.js", "favicon.svg", "vendor/mermaid.min.js"):
         assert (dist_dir / "assets" / asset).is_file(), asset
 

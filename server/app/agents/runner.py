@@ -26,7 +26,7 @@ CLEAN_TAGS = {"div", "span", "code", "pre", "a", "p", "h1", "h2", "h3", "h4", "u
 CLEAN_ATTRS = {tag: {"class", "data-ref", "data-refs", "data-url", "id", "data-seq"} for tag in CLEAN_TAGS}
 CLEAN_ATTRS["a"] |= {"href"}
 
-# 报告结构契约:与 prompts.ANALYZER_INSTRUCTIONS 的章节清单逐字一致
+# 报告结构契约:与 prompts.ANALYZER_INSTRUCTIONS 的六大原理模块保持同步
 LEAD_SECTION = "项目定位"
 FIVE_SECTIONS = (
     "01 编程语言与代码品味",
@@ -34,7 +34,9 @@ FIVE_SECTIONS = (
     "03 AI 与大模型工程",
     "04 产品思维与 UI/UX 设计",
     "05 开发工具与工程环境",
+    "06 科研思维与方法论",
 )
+MODULE_TAGS = ("语言", "架构", "AI", "产品", "工具", "科研")
 MAX_MERMAID = 2
 MAX_CHARS = 1800  # 正文上限(去空白后的纯文本字数;表格与代码不计)
 _LIST_PREFIX = re.compile(r"^\s*(?:\d+[.、)）]|[(（]\d+[)）])\s*")
