@@ -102,6 +102,17 @@ async def _scheduled_refresh():
         done.close()
 
 
+class _SiteFiles(StaticFiles):
+    """报告站静态文件:一律要求浏览器每次校验(ETag 命中即 304)。
+    StaticFiles 默认不发 Cache-Control,浏览器会按启发式把旧站的 CSS/JS 缓存最长一天;
+    换版后新页面配上旧样式,看起来就是「CSS 失效」。"""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def create_app(data_dir: str | None = None, workers: bool = True) -> FastAPI:
     if data_dir:
         os.environ["STARDISSECT_DATA"] = data_dir
@@ -147,7 +158,7 @@ def create_app(data_dir: str | None = None, workers: bool = True) -> FastAPI:
     app.include_router(routes.router)
     app.include_router(routes.public)
     # 阅读站是唯一的前端;目录可能还不存在(启动时构建),所以不检查目录
-    app.mount("/reports", StaticFiles(directory=config.reports_site_dist(), html=True, check_dir=False), name="reports")
+    app.mount("/reports", _SiteFiles(directory=config.reports_site_dist(), html=True, check_dir=False), name="reports")
     return app
 
 

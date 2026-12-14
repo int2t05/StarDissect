@@ -21,7 +21,7 @@
 - 改动保持最小范围;换方案时把旧代码、样式、文档一并清掉,不留死代码。
 - 不引入前端框架、组件库或 Node 构建;界面只有 `site.py` 生成的静态站。
 - 不主动删除数据:仓库列表只增不删,删除报告由用户手动触发。
-- 报告结构与依据块语法在 `agents/prompts.py`、`agents/runner.py`、`render/pipeline.py` 三处是同一契约,改一处要同改三处。
+- 报告结构在 `agents/prompts.py` 与 `agents/runner.py`(结构校验)两处是同一契约,改一处要同改两处。
 - 测试用真实调用;HTTP 用 `httpx.MockTransport`,不引入 mock 框架。
 - 不提交密钥;`.env` 不入库。
 - 改行为要同步 `docs/`。

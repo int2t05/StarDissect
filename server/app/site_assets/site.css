@@ -1,4 +1,4 @@
-/* 报告站样式:首页(检索 + 月度列表)与报告页(元信息与阅读设置 / 正文 / 大纲)。
+/* 报告站样式:首页(检索 + 月度列表)与报告页(正文 + 大纲)。
    令牌在 tokens.css,外壳与控件在 shell.css;这里只写页面布局与正文排版。 */
 
 html { scroll-behavior: smooth; }
@@ -101,38 +101,43 @@ kbd {
 .help-panel h2 { margin-bottom: 10px; font-size: var(--sd-text-lg); }
 .help-panel p + p { margin-top: 8px; }
 
-/* ---------- 报告页:左元信息 / 中正文 / 右大纲 ---------- */
+/* ---------- 报告页:正文占主体,右侧只留一条窄大纲 ---------- */
 .reader {
-  display: grid; grid-template-columns: 208px minmax(0, 1fr) 196px; gap: 40px; align-items: start;
-  max-width: 1280px; margin: 0 auto; padding: 32px 24px 88px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 176px; gap: 40px; align-items: start;
+  max-width: 1320px; margin: 0 auto; padding: 32px 24px 88px;
 }
 .rail {
   position: sticky; top: calc(var(--sd-header-h) + 28px);
   max-height: calc(100vh - var(--sd-header-h) - 56px); overflow-y: auto;
 }
-.back { display: inline-block; font-size: var(--sd-text-sm); color: var(--sd-text-2); }
-.back:hover { color: var(--sd-accent); }
-.meta { display: grid; gap: 8px; margin: 18px 0 0; font-size: var(--sd-text-sm); }
+.meta {
+  display: grid; gap: 6px; margin: 20px 0 0; padding-top: 16px;
+  border-top: 1px solid var(--sd-border); font-size: var(--sd-text-xs);
+}
 .meta > div { display: flex; justify-content: space-between; gap: 12px; }
 .meta dt { color: var(--sd-text-3); }
-.meta dd { margin: 0; text-align: right; color: var(--sd-text); overflow-wrap: anywhere; }
-.ctrl { display: grid; gap: 10px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--sd-border); }
-.ctrl-row { display: flex; align-items: center; gap: 6px; }
-.ctrl-label { width: 2.6em; font-size: var(--sd-text-sm); color: var(--sd-text-3); }
-.ctrl-value { min-width: 2em; text-align: center; font-size: var(--sd-text-sm); }
-.ctrl .select { flex: 1; min-width: 0; min-height: 26px; padding: 2px 8px; }
-.rail-actions { display: grid; gap: 8px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--sd-border); }
+.meta dd { margin: 0; text-align: right; color: var(--sd-text-2); overflow-wrap: anywhere; }
 
 .sheet {
-  padding: 44px 56px 52px; background: var(--sd-surface);
+  padding: 36px 56px 52px; background: var(--sd-surface);
   border: 1px solid var(--sd-border); border-radius: 12px;
 }
-.article-head { padding-bottom: 26px; border-bottom: 1px solid var(--sd-border); }
+.article-head { padding-bottom: 24px; border-bottom: 1px solid var(--sd-border); }
+.back { display: inline-block; margin-bottom: 16px; font-size: var(--sd-text-sm); color: var(--sd-text-3); }
+.back:hover { color: var(--sd-accent); }
 .article-title { margin-top: 8px; font-size: var(--sd-text-3xl); line-height: 1.2; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .article-title a { color: var(--sd-text); }
 .article-title a:hover { color: var(--sd-accent); }
 .article-tagline { margin-top: 10px; font-size: var(--sd-text-lg); line-height: 1.6; color: var(--sd-text-2); }
-.article-head .cover { margin-top: 18px; }
+.article-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px;
+  margin-top: 20px; padding: 10px 0; border-top: 1px solid var(--sd-border); border-bottom: 1px solid var(--sd-border);
+}
+.bar-group { display: flex; align-items: center; gap: 6px; }
+.bar-group + .bar-group { margin-left: auto; }
+.ctrl-value { min-width: 2em; text-align: center; font-size: var(--sd-text-sm); }
+.article-bar .select { min-height: 26px; padding: 2px 8px; }
+.article-head .cover { margin-top: 16px; }
 
 .toc-inline {
   display: none; margin-top: 20px; padding: 10px 14px;
@@ -188,40 +193,13 @@ kbd {
 .prose th, .prose td { padding: 8px 12px; border: 1px solid var(--sd-border); text-align: left; vertical-align: top; }
 .prose th { background: var(--sd-bg); font-weight: 600; }
 .prose hr { margin: 32px 0; }
+/* Mermaid:渲染成功后是 SVG;脚本不可用或语法有误时保留源码文本 */
 .prose .mermaid {
   margin: 20px 0; padding: 16px; border: 1px solid var(--sd-border); border-radius: 8px;
   background: var(--sd-bg); overflow-x: auto;
   font-family: var(--sd-font-mono); font-size: 0.8em; line-height: 1.5; color: var(--sd-text-3); white-space: pre-wrap;
 }
 .prose .mermaid svg { max-width: 100%; height: auto; }
-
-/* 依据折叠块(app.render.pipeline 输出:<details class="ev ev-*">) */
-.prose details.ev {
-  margin: 12px 0 20px; padding: 8px 12px; border: 1px solid var(--sd-border);
-  border-left: 3px solid var(--sd-ev-unknown); border-radius: 6px;
-  background: var(--sd-bg); font-size: 0.82em; line-height: 1.6;
-}
-.prose details.ev.ev-source { border-left-color: var(--sd-ev-source); }
-.prose details.ev.ev-author { border-left-color: var(--sd-ev-author); }
-.prose details.ev.ev-infer { border-left: 3px dashed var(--sd-ev-infer); }
-.prose details.ev.ev-external { border-left-color: var(--sd-ev-external); }
-.prose details.ev summary {
-  display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--sd-text-2); list-style: none;
-}
-.prose details.ev summary::-webkit-details-marker { display: none; }
-.prose details.ev summary::before { content: "›"; color: var(--sd-text-3); transition: transform 0.12s; }
-.prose details.ev[open] summary::before { transform: rotate(90deg); }
-.prose .ev-label {
-  padding: 0 6px; border-radius: 4px; background: var(--sd-elevated); color: var(--sd-text);
-  font-size: 0.85em; font-weight: 600; white-space: nowrap;
-}
-.prose .ev-snip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sd-text-3); }
-.prose .ev-count { font-family: var(--sd-font-mono); color: var(--sd-text-3); }
-.prose .ev-body { display: grid; gap: 8px; margin-top: 10px; }
-.prose .ev-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
-.prose .ev-item p { margin: 0; }
-.prose .ev-ref { font-family: var(--sd-font-mono); }
-.prose .ev-date { margin-left: 8px; color: var(--sd-text-3); }
 
 .pager { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 24px; }
 .pager-link {
@@ -244,8 +222,8 @@ kbd {
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 1180px) {
-  .reader { grid-template-columns: 200px minmax(0, 1fr); }
-  .rail-right { display: none; }
+  .reader { grid-template-columns: minmax(0, 1fr); }
+  .rail { display: none; }
   .toc-inline { display: block; }
 }
 @media (max-width: 900px) {
@@ -254,15 +232,9 @@ kbd {
   .chips { margin-left: 0; }
   .row { flex-direction: column; align-items: flex-start; gap: 8px; }
   .row-tagline { white-space: normal; }
-  .reader { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px 16px 64px; }
-  .rail-left {
-    position: static; max-height: none; display: grid; gap: 14px; padding: 14px 16px;
-    background: var(--sd-surface); border: 1px solid var(--sd-border); border-radius: 10px;
-  }
-  .meta { display: none; }
-  .ctrl { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-top: 0; padding-top: 0; border-top: 0; }
-  .rail-actions { grid-auto-flow: column; margin-top: 0; padding-top: 0; border-top: 0; }
-  .sheet { padding: 28px 20px 36px; }
+  .reader { padding: 20px 16px 64px; }
+  .sheet { padding: 24px 20px 36px; }
+  .bar-group + .bar-group { margin-left: 0; }
   .pager { grid-template-columns: 1fr; }
   .pager-link:last-child { text-align: left; }
 }

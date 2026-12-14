@@ -26,22 +26,29 @@
     window.dispatchEvent(new CustomEvent('sd-theme', { detail: next }));
   });
 
-  /* ---- Mermaid:页面有图才加载本地脚本;加载失败保留源码文本 ---- */
+  /* ---- Mermaid:页面有图才加载本地脚本;逐张渲染,某张语法有误就只留它的源码文本 ---- */
   const diagrams = $$('.mermaid');
   let mermaidReady = null;
-  const paintMermaid = () => {
+  let paintSeq = 0;
+  const paintMermaid = async () => {
     if (!diagrams.length || !mermaidReady) return;
-    diagrams.forEach((node) => {
+    const seq = ++paintSeq;  // 主题切换会重画:旧一轮的结果作废
+    let mermaid;
+    try { mermaid = await mermaidReady; } catch { return; }  // 脚本加载失败:保留源码文本
+    mermaid.initialize({ startOnLoad: false, theme: root.dataset.theme === 'dark' ? 'dark' : 'neutral', securityLevel: 'strict' });
+    for (const [i, node] of diagrams.entries()) {
       if (node.dataset.src === undefined) node.dataset.src = node.textContent;
       node.textContent = node.dataset.src;
-      node.removeAttribute('data-processed');
-    });
-    mermaidReady
-      .then((mermaid) => {
-        mermaid.initialize({ startOnLoad: false, theme: root.dataset.theme === 'dark' ? 'dark' : 'neutral', securityLevel: 'strict' });
-        return mermaid.run({ nodes: diagrams });
-      })
-      .catch(() => { /* 渲染失败:保留 Mermaid 源码文本 */ });
+      const id = `sd-mermaid-${i}`;
+      try {
+        const { svg } = await mermaid.render(id, node.dataset.src);
+        if (seq !== paintSeq) return;
+        node.innerHTML = svg;
+      } catch {
+        // 渲染失败:Mermaid 会把「Syntax error」报错图留在 body 的临时容器 #d<id> 里,先清掉;节点退回源码文本
+        document.getElementById(`d${id}`)?.remove();
+      }
+    }
   };
   if (diagrams.length) {
     mermaidReady = new Promise((resolve, reject) => {
@@ -351,7 +358,7 @@
     const del = $('[data-delete-report]');
     if (del && id) {
       let armed = 0;
-      const disarm = () => { clearTimeout(armed); armed = 0; del.textContent = '删除报告'; };
+      const disarm = () => { clearTimeout(armed); armed = 0; del.textContent = '删除'; };
       del.addEventListener('click', async () => {
         if (!armed) {
           del.textContent = '再点一次确认删除';
@@ -371,7 +378,7 @@
     }
 
     /* ---- 大纲高亮 + 阅读进度(高水位由服务端保证不回退) ---- */
-    const links = $$('.rail-right .toc-link');
+    const links = $$('.rail .toc-link');
     const headings = links.map((l) => document.getElementById(`sec-${l.dataset.seq}`)).filter(Boolean);
     const inlineToc = $('.toc-inline');
     let current = -1;

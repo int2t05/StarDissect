@@ -45,7 +45,11 @@ def test_build_site_writes_static_report_and_assets(db, dist_dir):
 
     page = (dist_dir / "o__demo" / "10" / "index.html").read_text(encoding="utf-8")
     assert "o/demo" in page and "aaaaaaa" in page and "一句话定位" in page
-    assert 'id="sec-0"' in page and "ev ev-author" in page and 'class="mermaid"' in page
+    assert 'id="sec-0"' in page and 'class="mermaid"' in page
+    assert "example.com/post" not in page and "<details class=\"ev" not in page  # 依据块不渲染
+    # 正文占主体:没有左栏,阅读设置与操作收进标题下的工具条,右侧只留一条大纲
+    assert "rail-left" not in page and page.count('<aside class="rail"') == 1
+    assert 'class="article-bar"' in page and "data-font-dec" in page and "data-delete-report" in page
     assert 'href="#sec-1"' in page  # 大纲锚点
     # 五板块覆盖条:01 与 05 点亮,其余留空
     assert page.count('class="cover-chip is-on"') == 2

@@ -126,6 +126,22 @@ async def test_search_endpoint(client):
     assert (await c.get("/api/search", params={"q": "  "})).json() == []
 
 
+async def test_report_site_assets_require_revalidation(tmp_path, monkeypatch):
+    # 报告站静态文件必须带 Cache-Control: no-cache:否则浏览器按启发式把旧站的 CSS/JS 缓存一天,换版后样式不更新
+    from app import config
+
+    (tmp_path / "dist" / "assets").mkdir(parents=True)
+    (tmp_path / "dist" / "assets" / "site.css").write_text("body{}", encoding="utf-8")
+    monkeypatch.setattr(config, "reports_site_dist", lambda: tmp_path / "dist")
+    app = create_app(data_dir=str(tmp_path / "data"), workers=False)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        r = await c.get("/reports/assets/site.css")
+        assert r.status_code == 200 and r.text == "body{}"
+        assert r.headers["cache-control"] == "no-cache" and r.headers["etag"]
+        r = await c.get("/reports/assets/site.css", headers={"If-None-Match": r.headers["etag"]})
+        assert r.status_code == 304  # 校验命中:不传正文,但浏览器会更新缓存
+
+
 async def test_healthz_and_root_redirect(client):
     c, _ = client
     assert (await c.get("/healthz")).json() == {"ok": True}  # 探活:库可读即健康

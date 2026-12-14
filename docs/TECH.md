@@ -49,7 +49,7 @@ server/app/
   sync/trending.py   auto-trend 抓取、解析、入列(不查 GitHub API)
   tasks/queue.py     任务队列(失败自动重排)
   agents/            prompts.py 提示词 · tools.py 仓库快照与工具 · runner.py 执行与落库 · websearch.py 检索降级链
-  render/            pipeline.py Markdown→HTML/依据块/章节锚点 · validator.py 中文排版校验
+  render/            pipeline.py Markdown→HTML、围栏与 Mermaid 整形、章节锚点 · validator.py 中文排版校验
   search/indexer.py  jieba 预分词 + FTS5,报告章节与仓库两域
   site.py            报告站整树构建
   site_assets/       tokens.css · shell.css · site.css · app.js · favicon.svg · vendor/mermaid.min.js
@@ -79,7 +79,7 @@ docs/                PRD · TECH · UIUX · TODO
 
 工具:`repo_overview` / `list_tree` / `read_doc` / `fetch_github` / `web_search` / `deep_research` / `web_fetch`。所有外部请求都经 `app.net.request`:传输层错误(连接被重置、超时)退避重试。
 
-报告结构、依据块语法在 `agents/prompts.py`、`agents/runner.py`(结构校验)、`render/pipeline.py`(渲染)三处是同一契约,改动要三处同改。
+报告结构在 `agents/prompts.py` 与 `agents/runner.py`(结构校验)两处是同一契约,改动要两处同改。渲染管线(`render/pipeline.py`)负责围栏与 Mermaid 整形:模型把带引号的文字直接当节点时,归一成 `标识符["文字"]`;旧报告里的依据块整行丢弃。
 
 ## API
 

@@ -1,6 +1,5 @@
-# 渲染管线(ADR-0008):一次 markdown-it 解析,token 流同时派生
-#   1) HTML(证据块语法→UX-43..47 折叠结构) 2) h2/h3 章节+map 行号链+锚点(ADR-0007)
-#   3) 跳过代码的纯文本(校验/索引共用)
+# 渲染管线:一次 markdown-it 解析,token 流同时派生
+#   1) HTML(围栏整形、Mermaid 容器) 2) h2/h3 章节 + 锚点 3) 跳过代码的纯文本(校验/索引共用)
 # 参考:https://markdown-it-py.readthedocs.io/ — token.map 行区间(docs/using.md:229)
 import html
 import re
@@ -8,20 +7,11 @@ import re
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
-# 证据块契约(docs/v1.0/tech.md §5):> [type] 内容,与 agent 提示词同步维护。
-# source 只为存量报告保留(新报告不读源码,不再产出);新报告只用后四类
-EVIDENCE_RE = re.compile(r"^\[(source|author|infer|external|unknown)\]\s*(.+)$", re.S)
-EVIDENCE_LABELS = {"source": "源码事实", "author": "作者说明", "infer": "分析推断", "external": "外部背景", "unknown": "证据不足"}
-
-_KNOWN_LANGS = ("mermaid", "python", "json", "bash", "sh", "shell", "js", "ts", "javascript",
-                "typescript", "yaml", "yml", "sql", "text", "ini", "html", "css", "c", "cpp", "go", "rs", "diff")
-
-# 证据块准入:source 正文必须是「路径:行号」形态;infer 超长视为叙述误标。
-# 不合准入的条目降级还原为正文段落——证据块只放出处佐证,主体永远是叙述(REQ-RPT-001/002)
-_REF_SHAPE = re.compile(r"^[A-Za-z0-9_./\-]+:\d+(-\d+)?$")
-_DEMOTE_CHARS = 120
-
-TAIL_RE = re.compile(r"^(.*?)\s*\(([^)]+),\s*([^)]+)\)\s*$", re.S)
+# 依据块(> [author] … 等)是旧提示词的产物,报告里不再需要:渲染时整行丢掉,只留正文与术语链接
+_EVIDENCE_LINE = re.compile(r"^\s*>\s*\[(author|external|infer|unknown|source)\]\s")
+_ARROW = re.compile(r"(-->|-\.->|==>)")
+_EDGE_LABEL = re.compile(r"^(\|[^|]*\|)\s*(.*)$")
+_BARE_NODE = re.compile(r'^"([^"]+)"$')
 
 _md = MarkdownIt(
     "commonmark",
@@ -35,6 +25,11 @@ _md = MarkdownIt(
 ).enable(["table", "linkify"])
 _md.linkify.set({"fuzzy_link": False})
 _default_fence = _md.renderer.rules["fence"]
+
+
+def _strip_evidence(md: str) -> str:
+    """丢掉依据块行;普通引用块原样保留。"""
+    return "\n".join(line for line in md.split("\n") if not _EVIDENCE_LINE.match(line))
 
 
 def _normalize_fences(md: str) -> str:
@@ -51,7 +46,7 @@ def _normalize_fences(md: str) -> str:
                 out.append("\n\n" + seg.lstrip("\n") + "\n\n")
         md = "```".join(out)
     if md.count("```") % 2 == 1:
-        # 未闭合围栏:在开围栏后的首个空行处闭合,防吞其后正文(部署实测两份报告正文被吞)
+        # 未闭合围栏:在开围栏后的首个空行处闭合,防吞其后正文
         lines = md.split("\n")
         inside = False
         for i, l in enumerate(lines):
@@ -69,17 +64,52 @@ def _normalize_fences(md: str) -> str:
 
 
 def _quote_mermaid_labels(src: str) -> str:
-    # 确定性规范化:未加引号的节点标签补双引号——标签含 {} 等结构字符时 mermaid 必解析失败,
-    # 引号内合法。模型输出不保证遵守写法契约,渲染层兜底保证存库即安全。
+    # 确定性规范化:未加引号的节点标签补双引号——标签含 {} 等结构字符时 mermaid 必解析失败,引号内合法
     return re.sub(r'([A-Za-z0-9_]+)\[(?!")([^\]\[\n"]+)\]', r'\1["\2"]', src)
 
 
+def _mermaid_node(label: str, ids: dict[str, str]) -> str:
+    """带引号的裸文字节点 → 标识符["文字"];同一张图里同名节点复用同一个标识符。"""
+    if label not in ids:
+        ids[label] = f"n{len(ids) + 1}"
+    return f'{ids[label]}["{label}"]'
+
+
+def _fix_mermaid_bare_nodes(src: str) -> str:
+    """Mermaid 不认「"命令行" --> "服务"」这种把带引号的文字直接当节点的写法(线上实测报语法错误),
+    归一成「n1["命令行"] --> n2["服务"]」。只改含箭头的连线行,其余行原样保留。"""
+    ids: dict[str, str] = {}
+    out = []
+    for line in src.split("\n"):
+        stripped = line.strip()
+        if not _ARROW.search(stripped):
+            out.append(line)
+            continue
+        indent = line[: len(line) - len(line.lstrip())]
+        rebuilt, changed = [], False
+        for part in _ARROW.split(stripped):  # [节点, 箭头, 节点, 箭头, …]
+            if _ARROW.fullmatch(part):
+                rebuilt.append(part)
+                continue
+            lead, rest = "", part.strip()
+            edge = _EDGE_LABEL.match(rest)
+            if edge:
+                lead, rest = edge.group(1), edge.group(2).strip()
+            node = _BARE_NODE.match(rest)
+            if node:
+                rest = _mermaid_node(node.group(1), ids)
+                changed = True
+            rebuilt.append(f"{lead} {rest}" if lead else rest)
+        out.append(indent + " ".join(rebuilt) if changed else line)
+    return "\n".join(out)
+
+
 def _fence_rule(self, tokens, idx, options, env):
-    # mermaid 块输出专用容器(前端渲染+文字后备,RPT-005);其余 fence 走默认 <pre><code>
+    # mermaid 块输出专用容器(前端渲染 + 源码文本后备);其余 fence 走默认 <pre><code>
     # add_render_rule 会把函数绑定到 renderer(首参 self);捕获的默认规则已是绑定方法,调用不传 self
     t = tokens[idx]
     if t.info and t.info.strip() == "mermaid":
-        body = html.escape(_quote_mermaid_labels(t.content))
+        body = html.escape(_fix_mermaid_bare_nodes(_quote_mermaid_labels(t.content)))
         return f'<div class="mermaid">\n{body}</div>\n'
     return _default_fence(tokens, idx, options, env)
 
@@ -87,39 +117,8 @@ def _fence_rule(self, tokens, idx, options, env):
 _md.add_render_rule("fence", _fence_rule)
 
 
-def _evidence_entry(kind: str, body: str) -> str:
-    """折叠体内单条证据:自带标签,正文片段。"""
-    label = EVIDENCE_LABELS[kind]
-    if kind == "source":
-        return f'<div class="ev-item"><span class="ev-label">{label}</span><code class="ev-ref">{html.escape(body.strip())}</code></div>'
-    tail = TAIL_RE.match(body)
-    text, link = body.strip(), ""
-    if kind in ("author", "external") and tail:
-        text = tail.group(1).strip()
-        url, date = tail.group(2).strip(), tail.group(3).strip()
-        link = f'<p><a href="{html.escape(url, quote=True)}" rel="noopener">{html.escape(url)}</a><span class="ev-date">{html.escape(date)}</span></p>'
-    return f'<div class="ev-item"><span class="ev-label">{label}</span><p>{html.escape(text)}</p>{link}</div>'
-
-
-def _evidence_details(entries: list[tuple[str, str]]) -> str:
-    """连续证据(混合类型)合并为一个折叠块:单行摘要「证据 ×n」,展开看逐条标签与内容。"""
-    n = len(entries)
-    first_kind = entries[0][0]
-    items = "".join(_evidence_entry(k, b) for k, b in entries)
-    first_label = EVIDENCE_LABELS[first_kind]
-    first_excerpt = entries[0][1].strip().replace("\n", " ")
-    snip = first_excerpt[:40] + ("…" if len(first_excerpt) > 40 else "")
-    count_chip = f'<span class="ev-count">×{n}</span>' if n > 1 else ""
-    summary = f'<span class="ev-label">{first_label}</span><span class="ev-snip">{html.escape(snip)}</span>{count_chip}'
-    return (
-        f'<details class="ev ev-{first_kind}">'
-        f'<summary>{summary}</summary>'
-        f'<div class="ev-body">{items}</div></details>'
-    )
-
-
 def _plain_of_inline(token: Token) -> str:
-    # 行内纯文本:跳过行内代码(代码内容不进校验/索引流,规则源=UIUX §3 校验输入)
+    # 行内纯文本:跳过行内代码(代码内容不进校验/索引流)
     # 重建的合成 inline token 无 children,直接用 content
     if not token.children:
         return token.content
@@ -130,69 +129,9 @@ def _plain_of_inline(token: Token) -> str:
     return "".join(parts)
 
 
-def _split_evidence(tokens: list[Token]) -> list[Token]:
-    # 把证据引用块整体替换为 html_block token;普通引用块原样保留
-    out: list[Token] = []
-    i = 0
-    while i < len(tokens):
-        t = tokens[i]
-        if t.type != "blockquote_open":
-            out.append(t)
-            i += 1
-            continue
-        depth, j = 1, i + 1
-        while depth and j < len(tokens):
-            depth += {"blockquote_open": 1, "blockquote_close": -1}.get(tokens[j].type, 0)
-            j += 1
-        inner = [x for x in tokens[i + 1 : j - 1] if x.type == "inline"]
-        if inner:
-            # 契约:一个证据块一行;连续 > 行会被 lazy continuation 合并(空行还会拆出
-            # 多个 inline),故遍历全部 inline 按行解析,未命中行保留为普通段落,不丢内容
-            entries: list[tuple[str, str]] = []
-            leftovers: list[str] = []
-            for x in inner:
-                for line in x.content.splitlines():
-                    m = EVIDENCE_RE.match(line)
-                    if m:
-                        entries.append((m.group(1), m.group(2)))
-                    elif line.strip():
-                        leftovers.append(line)
-            if entries:
-                # 准入过滤:叙述误标(source 非「路径:行号」/ infer 超长)还原为正文段落
-                fold, demoted = [], []
-                for kind, body in entries:
-                    t = body.strip()
-                    if kind == "source" and not _REF_SHAPE.match(t):
-                        demoted.append(t)
-                    elif kind == "infer" and len(t) > _DEMOTE_CHARS:
-                        demoted.append(t)
-                    else:
-                        fold.append((kind, body))
-                if fold:
-                    # 连续证据(混合类型)合并为一个折叠块(REQ-RPT-002 展示:一行摘要,展开全条目)
-                    block = Token("html_block", "", 0)
-                    block.content = _evidence_details(fold)
-                    out.append(block)
-                # 引用块内非证据行与降级叙述重建为真段落 token:HTML 与纯文本流都保留
-                if leftovers or demoted:
-                    all_text = "\n".join(leftovers + demoted)
-                    text_token = Token("inline", "", 0, content=all_text)
-                    text_token.children = [Token("text", "", 0, content=all_text)]
-                    out.extend([
-                        Token("paragraph_open", "p", 1),
-                        text_token,
-                        Token("paragraph_close", "p", -1),
-                    ])
-                i = j
-                continue
-        out.extend(tokens[i:j])
-        i = j
-    return out
-
-
 def _sections_and_text(tokens: list[Token]) -> tuple[list[dict], str]:
     # 章节:h2 开新章(链=章序),h3 为子节(链=父链/子序);line 取 token.map 首行
-    # 同时向 heading_open 注入 id/data-seq 锚点——目录/scrollspy/进度恢复的消费契约(ADR-0007)
+    # 同时向 heading_open 注入 id/data-seq 锚点——目录/进度恢复的消费契约
     sections: list[dict] = []
     text_parts: list[str] = []
     h2_idx = h3_idx = -1
@@ -229,7 +168,7 @@ def _sections_and_text(tokens: list[Token]) -> tuple[list[dict], str]:
 
 def render(markdown: str) -> tuple[str, list[dict], str]:
     """返回 (HTML, 章节链, 跳过代码的纯文本)。章节链元素:seq/level/title/line/path_chain/text。"""
-    tokens = _split_evidence(_md.parse(_normalize_fences(markdown)))
+    tokens = _md.parse(_normalize_fences(_strip_evidence(markdown)))
     sections, plain = _sections_and_text(tokens)
     html_out = _md.renderer.render(tokens, _md.options, {})
     return html_out, sections, plain

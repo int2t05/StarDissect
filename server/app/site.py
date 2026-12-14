@@ -27,17 +27,16 @@ THEME_INIT_SCRIPT = (
     "document.documentElement.dataset.theme=t;}catch(e){document.documentElement.dataset.theme='light';}})();</script>"
 )
 
+# 品牌标:五角星被一道横切口分成上下两片,下片略向右错开——「星剖」。两片用裁剪矩形切开,描边只负责圆角
+STAR_PATH = "M256 56 L304.2 189.7 L446.2 194.2 L334 281.3 L373.6 417.8 L256 338 L138.4 417.8 L178 281.3 L65.8 194.2 L207.8 189.7 Z"
 BRAND_MARK = (
     '<svg class="brand-mark" viewBox="0 0 512 512" aria-hidden="true" focusable="false">'
-    '<defs><path id="sd-star" d="M256 86 L291.3 187.5 L398.7 189.6 L313.1 254.5 L344.2 357.4 L256 296 '
-    'L167.8 357.4 L198.9 254.5 L113.3 189.6 L220.7 187.5 Z"/>'
-    '<clipPath id="sd-ct"><rect x="80" y="60" width="352" height="128"/></clipPath>'
-    '<clipPath id="sd-cm"><rect x="80" y="196" width="352" height="86"/></clipPath>'
-    '<clipPath id="sd-cb"><rect x="80" y="290" width="352" height="110"/></clipPath></defs>'
-    '<g fill="currentColor">'
-    '<g clip-path="url(#sd-cb)"><use href="#sd-star" transform="translate(30 14)" opacity="0.4"/></g>'
-    '<g clip-path="url(#sd-cm)"><use href="#sd-star" transform="translate(15 7)" opacity="0.7"/></g>'
-    '<g clip-path="url(#sd-ct)"><use href="#sd-star"/></g></g></svg>'
+    f'<defs><path id="sd-star" d="{STAR_PATH}"/>'
+    '<clipPath id="sd-top"><rect width="512" height="232"/></clipPath>'
+    '<clipPath id="sd-bottom"><rect y="272" width="512" height="240"/></clipPath></defs>'
+    '<g fill="currentColor" stroke="currentColor" stroke-width="28" stroke-linejoin="round">'
+    '<use href="#sd-star" clip-path="url(#sd-top)"/>'
+    '<use href="#sd-star" clip-path="url(#sd-bottom)" transform="translate(26 0)"/></g></svg>'
 )
 ICON_SUN = (
     '<svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
@@ -143,45 +142,32 @@ def _report_page(entry: dict, newer: dict | None, older: dict | None) -> str:
                 f'<span class="pager-name">{before}{_esc(t["full_name"])}{after}</span></a>')
 
     body = f"""<div class="reader">
-  <aside class="rail rail-left" aria-label="报告信息与阅读设置">
-    <a class="back" href="/reports/">← 全部报告</a>
-    <dl class="meta">
-      <div><dt>语言</dt><dd>{_esc(language)}</dd></div>
-      <div><dt>基线</dt><dd class="mono">{_esc(str(row["commit_anchor"] or "")[:7] or "-")}</dd></div>
-      <div><dt>生成</dt><dd class="num">{_esc(str(row["created_at"] or "")[:10] or "-")}</dd></div>
-    </dl>
-    <div class="ctrl" role="group" aria-label="阅读排版">
-      <div class="ctrl-row">
-        <span class="ctrl-label">字号</span>
-        <button class="btn btn-sm" type="button" data-font-dec aria-label="减小字号">A−</button>
-        <span class="ctrl-value num" data-font-value>17</span>
-        <button class="btn btn-sm" type="button" data-font-inc aria-label="增大字号">A+</button>
-      </div>
-      <label class="ctrl-row"><span class="ctrl-label">行宽</span>
-        <select class="select" data-width-select aria-label="行宽">
-          <option value="narrow">偏窄</option><option value="normal">标准</option><option value="wide">偏宽</option>
-        </select>
-      </label>
-      <label class="ctrl-row"><span class="ctrl-label">行高</span>
-        <select class="select" data-lh-select aria-label="行高">
-          <option value="1.6">紧凑</option><option value="1.8">舒适</option><option value="2.0">宽松</option>
-        </select>
-      </label>
-    </div>
-    <div class="rail-actions">
-      <button class="btn" type="button" data-read-toggle aria-pressed="{1 if row["read"] else 0}">已读</button>
-      <button class="btn" type="button" data-fav-toggle aria-pressed="{1 if row["favorited"] else 0}">收藏</button>
-      <a class="btn" href="/api/reports/{row["id"]}/export">导出 Markdown</a>
-      <button class="btn btn-danger" type="button" data-delete-report>删除报告</button>
-    </div>
-  </aside>
-
   <main class="article">
     <article class="sheet">
       <header class="article-head">
-        <p class="kicker">{_esc(language)}</p>
+        <a class="back" href="/reports/">← 全部报告</a>
+        <p class="kicker">{_esc(language)} · {_esc(str(row["created_at"] or "")[:10] or "-")}</p>
         <h1 class="article-title"><a href="https://github.com/{_esc(full_name)}" target="_blank" rel="noopener noreferrer">{_esc(full_name)}</a></h1>
         <p class="article-tagline">{_esc(meta.get("tagline") or row["description"] or "")}</p>
+        <div class="article-bar">
+          <div class="bar-group" role="group" aria-label="阅读排版">
+            <button class="btn btn-sm" type="button" data-font-dec aria-label="减小字号">A−</button>
+            <span class="ctrl-value num" data-font-value>17</span>
+            <button class="btn btn-sm" type="button" data-font-inc aria-label="增大字号">A+</button>
+            <select class="select" data-width-select aria-label="行宽">
+              <option value="narrow">偏窄</option><option value="normal">标准</option><option value="wide">偏宽</option>
+            </select>
+            <select class="select" data-lh-select aria-label="行高">
+              <option value="1.6">紧凑</option><option value="1.8">舒适</option><option value="2.0">宽松</option>
+            </select>
+          </div>
+          <div class="bar-group" role="group" aria-label="报告操作">
+            <button class="btn btn-sm" type="button" data-read-toggle aria-pressed="{1 if row["read"] else 0}">已读</button>
+            <button class="btn btn-sm" type="button" data-fav-toggle aria-pressed="{1 if row["favorited"] else 0}">收藏</button>
+            <a class="btn btn-sm" href="/api/reports/{row["id"]}/export">导出</a>
+            <button class="btn btn-sm btn-danger" type="button" data-delete-report>删除</button>
+          </div>
+        </div>
         {_cover_chips(entry["covered"], large=True)}
       </header>
       <details class="toc-inline">
@@ -196,11 +182,16 @@ def _report_page(entry: dict, newer: dict | None, older: dict | None) -> str:
     </nav>
   </main>
 
-  <aside class="rail rail-right" aria-label="本页大纲">
+  <aside class="rail" aria-label="本页大纲">
     <nav class="toc">
       <p class="toc-title">本页大纲</p>
       <ul class="toc-list">{toc}</ul>
     </nav>
+    <dl class="meta">
+      <div><dt>语言</dt><dd>{_esc(language)}</dd></div>
+      <div><dt>基线</dt><dd class="mono">{_esc(str(row["commit_anchor"] or "")[:7] or "-")}</dd></div>
+      <div><dt>生成</dt><dd class="num">{_esc(str(row["created_at"] or "")[:10] or "-")}</dd></div>
+    </dl>
   </aside>
 </div>
 <a class="resume is-hidden" data-resume href="#">继续上次阅读</a>"""

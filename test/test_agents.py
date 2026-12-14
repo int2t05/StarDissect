@@ -315,6 +315,7 @@ def test_prompt_declares_five_sections_and_forbids_source():
         assert title in text  # 章节名与结构校验逐字一致
     assert runner.LEAD_SECTION in text
     assert "不读源码" in text and "不出现源码文件、目录、行号" in text
+    assert "不写证据块" in text and "标识符[\"标签\"]" in text  # 不出依据块;Mermaid 节点写法给正例
     assert "1200 字以内" in text and "最多 2 张" in text
     assert "常见替代" in text  # 特色相对竞品
     assert "web_fetch" in text and "内联软链接" in text  # 术语链接须核实
