@@ -11,15 +11,15 @@ kbd {
 }
 
 /* ---------- 首页 ---------- */
-.home { max-width: 1080px; margin: 0 auto; padding: 48px 24px 88px; }
-.home-head { max-width: 680px; }
+.home { max-width: min(1360px, 94vw); margin: 0 auto; padding: 48px 24px 88px; }
+.home-head { max-width: 860px; }
 .home-title { margin-top: 6px; font-size: var(--sd-text-3xl); line-height: 1.15; letter-spacing: -0.02em; }
 .home-sub { margin-top: 10px; font-size: var(--sd-text-lg); color: var(--sd-text-2); }
 .home-tools { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
 .home-stats { font-size: var(--sd-text-sm); color: var(--sd-text-3); }
 .home-stats b { font-weight: 600; color: var(--sd-text); }
 
-.search { position: relative; max-width: 560px; margin-top: 24px; }
+.search { position: relative; max-width: 680px; margin-top: 24px; }
 .search-input { width: 100%; height: 42px; padding: 0 44px 0 14px; font-size: var(--sd-text-base); }
 .search-kbd { position: absolute; top: 50%; right: 12px; transform: translateY(-50%); }
 .search-panel {
@@ -101,10 +101,10 @@ kbd {
 .help-panel h2 { margin-bottom: 10px; font-size: var(--sd-text-lg); }
 .help-panel p + p { margin-top: 8px; }
 
-/* ---------- 报告页:正文占主体,右侧只留一条窄大纲 ---------- */
+/* ---------- 报告页:正文尽量宽,右侧只留一条窄大纲 ---------- */
 .reader {
-  display: grid; grid-template-columns: minmax(0, 1fr) 176px; gap: 40px; align-items: start;
-  max-width: 1320px; margin: 0 auto; padding: 32px 24px 88px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 168px; gap: 28px; align-items: start;
+  max-width: var(--sd-page-max); margin: 0 auto; padding: 28px 20px 88px;
 }
 .rail {
   position: sticky; top: calc(var(--sd-header-h) + 28px);
@@ -119,7 +119,7 @@ kbd {
 .meta dd { margin: 0; text-align: right; color: var(--sd-text-2); overflow-wrap: anywhere; }
 
 .sheet {
-  padding: 36px 56px 52px; background: var(--sd-surface);
+  padding: 36px clamp(28px, 3.2vw, 52px) 52px; background: var(--sd-surface);
   border: 1px solid var(--sd-border); border-radius: 12px;
 }
 .article-head { padding-bottom: 24px; border-bottom: 1px solid var(--sd-border); }

@@ -35,8 +35,9 @@
   --sd-header-bg: rgba(245, 246, 248, 0.88);
   --sd-shadow-pop: 0 12px 32px rgba(18, 19, 30, 0.14);
 
-  /* 阅读正文:字号/行高/行宽由阅读设置覆盖 */
-  --sd-width: 80ch;
+  /* 阅读正文:版心宽屏铺展,字号/行高/行宽由阅读设置覆盖 */
+  --sd-page-max: min(1680px, 96vw);
+  --sd-width: min(1120px, 100%);
   --sd-font-size: 17px;
   --sd-line-height: 1.8;
   color-scheme: light;
@@ -67,8 +68,8 @@
 }
 
 /* 阅读设置:行宽三档、行高三档(字号由脚本直接写 --sd-font-size) */
-:root[data-reader-width="narrow"] { --sd-width: 64ch; }
-:root[data-reader-width="wide"] { --sd-width: 96ch; }
+:root[data-reader-width="narrow"] { --sd-width: 78ch; }
+:root[data-reader-width="wide"] { --sd-width: 100%; }
 :root[data-reader-lh="1.6"] { --sd-line-height: 1.6; }
 :root[data-reader-lh="2.0"] { --sd-line-height: 2.0; }
 
