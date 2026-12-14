@@ -236,6 +236,37 @@ def test_persist_report_writes_report_sections_and_index(db):
     assert hits and hits[0]["version_id"] == report_id and hits[0]["seq"] == 0
 
 
+def test_canonical_title_strips_list_numbers_and_suffixes():
+    # 实测:模型把提示词里的列表序号写进了标题(「2. 01 编程语言与代码品味」),或给标题加后缀
+    assert runner.canonical_title("1. 项目定位") == "项目定位"
+    assert runner.canonical_title("2. 01 编程语言与代码品味") == "01 编程语言与代码品味"
+    assert runner.canonical_title("3、03 AI 与大模型工程") == "03 AI 与大模型工程"
+    assert runner.canonical_title("（4）04 产品思维与 UI/UX 设计") == "04 产品思维与 UI/UX 设计"
+    assert runner.canonical_title("项目定位:它是什么") == "项目定位"
+    assert runner.canonical_title("可迁移经验") == "可迁移经验"  # 自造章节原样保留,交给结构校验记录
+
+
+def test_persist_report_normalizes_titles(db):
+    db.execute("INSERT INTO repos(id, full_name) VALUES (1, 'o/r')")
+    db.commit()
+    report_id = runner.persist_report(db, 1, None, "a" * 40, ReportDraft(
+        tagline="t",
+        sections=[Section(title="1. 项目定位", body="定位。"), Section(title="2. 02 系统架构与计算机底层", body="架构。")],
+    ))
+    titles = [r["title"] for r in db.execute("SELECT title FROM report_sections WHERE report_version_id=? ORDER BY seq", (report_id,))]
+    assert titles == ["项目定位", "02 系统架构与计算机底层"]
+    meta = json.loads(db.execute("SELECT meta_json FROM report_versions WHERE id=?", (report_id,)).fetchone()["meta_json"])
+    assert meta["structure_check"]["covered_sections"] == ["02 系统架构与计算机底层"]
+    assert meta["structure_check"]["issues"] == []
+
+
+def test_structure_check_flags_overlong_body():
+    result = _check(["项目定位", "01 编程语言与代码品味"], plain="字" * (runner.MAX_CHARS + 1))
+    assert result["chars"] == runner.MAX_CHARS + 1
+    assert any("超过" in issue for issue in result["issues"])
+    assert _check(["项目定位", "01 编程语言与代码品味"], plain="字" * runner.MAX_CHARS)["issues"] == []
+
+
 def test_persist_report_drops_when_repo_removed(db):
     # 分析期间用户删除了报告:不落库,任务按流程性终止归档
     db.execute("INSERT INTO repos(id, full_name) VALUES (1, 'o/r')")
@@ -249,8 +280,8 @@ def test_persist_report_drops_when_repo_removed(db):
 
 # ---------- 结构校验 ----------
 
-def _check(titles, md=""):
-    return runner._structure_check(md, [{"title": t, "level": 2} for t in titles])
+def _check(titles, md="", plain=""):
+    return runner._structure_check(md, [{"title": t, "level": 2} for t in titles], plain)
 
 
 def test_structure_check_accepts_lead_plus_any_subset():
