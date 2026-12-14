@@ -1,0 +1,85 @@
+/* 设计令牌:全部色值与刻度集中在这里,组件里不写色值。
+   气质:冷石板中性色 + 单一古铜金强调;浅色默认,深色可选;无渐变、无装饰阴影。 */
+:root {
+  --sd-font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --sd-font-mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+
+  --sd-text-xs: 12px;
+  --sd-text-sm: 13px;
+  --sd-text-base: 15px;
+  --sd-text-lg: 17px;
+  --sd-text-xl: 21px;
+  --sd-text-2xl: 26px;
+  --sd-text-3xl: 34px;
+  --sd-header-h: 56px;
+
+  /* 浅色:石板中性灰 + 古铜金(#8a5a19 on #fff = 5.9:1,WCAG AA) */
+  --sd-bg: #f5f6f8;
+  --sd-surface: #ffffff;
+  --sd-elevated: #eceef2;
+  --sd-border: rgba(28, 30, 43, 0.10);
+  --sd-border-strong: rgba(28, 30, 43, 0.20);
+  --sd-text: #1c1e2b;
+  --sd-text-2: #4a4f60;
+  --sd-text-3: #6b7183;
+  --sd-accent: #8a5a19;
+  --sd-accent-hover: #774110;
+  --sd-accent-soft: #fbf3e4;
+  --sd-accent-soft-text: #6b430f;
+  --sd-accent-on-solid: #ffffff;
+  --sd-focus: rgba(138, 90, 25, 0.36);
+  --sd-error: #b3261e;
+  --sd-ev-source: #18794e;
+  --sd-ev-author: #0e7c7b;
+  --sd-ev-infer: #8a5a19;
+  --sd-ev-external: #6d40b8;
+  --sd-ev-unknown: #6b7183;
+  --sd-overlay: rgba(18, 19, 30, 0.45);
+  --sd-code-bg: #eef0f3;
+  --sd-header-bg: rgba(245, 246, 248, 0.88);
+  --sd-shadow-pop: 0 12px 32px rgba(18, 19, 30, 0.14);
+
+  /* 阅读正文:字号/行高/行宽由阅读设置覆盖 */
+  --sd-width: 72ch;
+  --sd-font-size: 17px;
+  --sd-line-height: 1.8;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  /* 深色:同一套语义成对换值;强调色提亮为金(#e0b566 on #11131b = 9.6:1) */
+  --sd-bg: #11131b;
+  --sd-surface: #191c27;
+  --sd-elevated: #232735;
+  --sd-border: rgba(214, 222, 235, 0.10);
+  --sd-border-strong: rgba(214, 222, 235, 0.20);
+  --sd-text: #eef0f4;
+  --sd-text-2: #b4bac7;
+  --sd-text-3: #8b92a3;
+  --sd-accent: #e0b566;
+  --sd-accent-hover: #ecc987;
+  --sd-accent-soft: #2c2416;
+  --sd-accent-soft-text: #f0d49a;
+  --sd-accent-on-solid: #11131b;
+  --sd-focus: rgba(224, 181, 102, 0.42);
+  --sd-error: #f2938c;
+  --sd-ev-source: #68d6bc;
+  --sd-ev-author: #5cdddd;
+  --sd-ev-infer: #e0b566;
+  --sd-ev-external: #c4a5ff;
+  --sd-ev-unknown: #8b92a3;
+  --sd-overlay: rgba(0, 0, 0, 0.62);
+  --sd-code-bg: #20232f;
+  --sd-header-bg: rgba(17, 19, 27, 0.88);
+  --sd-shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
+}
+
+/* 阅读设置:行宽三档、行高三档(字号由脚本直接写 --sd-font-size) */
+:root[data-reader-width="narrow"] { --sd-width: 60ch; }
+:root[data-reader-width="wide"] { --sd-width: 86ch; }
+:root[data-reader-lh="1.6"] { --sd-line-height: 1.6; }
+:root[data-reader-lh="2.0"] { --sd-line-height: 2.0; }
+
+::selection { background: var(--sd-accent-soft); color: var(--sd-accent-soft-text); }

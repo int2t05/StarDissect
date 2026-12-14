@@ -1,12 +1,14 @@
-# 检索:三域索引与查询(ADR-0006;范围=报告章节/知识点/仓库元信息,REQ-SRCH-001)
+# 检索:报告章节与仓库元信息两域索引和查询(FTS5 + jieba 预分词)
 import re
 
 import jieba
 import nh3
 
-_CJK = r"\u4e00-\u9fff"
+_CJK = r"一-鿿"
 # 片段来自分词文本,按 CJK 相邻去空格还原阅读形态;mark 标签位置不受影响
 _STRIP = re.compile(rf"\s+(?=[{_CJK}])|(?<=[{_CJK}])\s+")
+# FTS5 不索引纯标点 token(仓库名里的 / - . 最常见),查询里必须丢掉,否则 AND 永远不命中
+_WORD = re.compile(rf"[0-9A-Za-z{_CJK}]")
 
 
 def tokenize(text: str) -> str:
@@ -15,7 +17,7 @@ def tokenize(text: str) -> str:
 
 
 def _match_expr(query: str) -> str:
-    words = tokenize(query).split()
+    words = [w for w in tokenize(query).split() if _WORD.search(w)]
     return " AND ".join('"%s"' % w.replace('"', '""') for w in words)
 
 
@@ -26,38 +28,14 @@ def index_section(conn, section_id: int, title: str, text_content: str) -> None:
     )
 
 
-def _index_external(conn, fts_table: str, content_table: str, column: str, rowid: int) -> None:
-    row = conn.execute(f"SELECT {column} FROM {content_table} WHERE id=?", (rowid,)).fetchone()
-    if row is None:
-        return
-    conn.execute(
-        f"INSERT OR REPLACE INTO {fts_table}(rowid, {column}) VALUES (?,?)",
-        (rowid, tokenize(row[0])),
-    )
-
-
-def index_knowledge(conn, knowledge_id: int) -> None:
-    _index_external(conn, "knowledge_fts", "knowledge_points", "statement", knowledge_id)
-
-
 def index_repo(conn, repo_id: int) -> None:
     row = conn.execute("SELECT full_name, description FROM repos WHERE id=?", (repo_id,)).fetchone()
     if row is None:
         return
-    tags = " ".join(
-        r["name"]
-        for r in conn.execute(
-            "SELECT name FROM tags WHERE repo_id=? UNION SELECT name FROM auto_tags WHERE repo_id=?", (repo_id, repo_id)
-        )
-    )
     conn.execute(
         "INSERT OR REPLACE INTO repo_fts(rowid, full_name, description) VALUES (?,?,?)",
-        (repo_id, tokenize(row["full_name"]), tokenize(f"{row['description'] or ''} {tags}")),
+        (repo_id, tokenize(row["full_name"]), tokenize(row["description"] or "")),
     )
-
-
-def _humanize(snippet: str) -> str:
-    return _STRIP.sub("", snippet)
 
 
 def search(conn, query: str, limit: int = 20) -> list[dict]:
@@ -66,36 +44,25 @@ def search(conn, query: str, limit: int = 20) -> list[dict]:
         return []
     report_sql = """
         SELECT 'report' AS kind, r.id AS repo_id, r.full_name,
-               rv.id AS version_id, rv.version_no, s.seq, s.title, s.path_chain,
+               rv.id AS version_id, s.seq, s.title,
                snippet(report_fts, 1, '<mark>', '</mark>', '…', 16) AS snippet
         FROM report_fts
         JOIN report_sections s ON s.id = report_fts.rowid
         JOIN report_versions rv ON rv.id = s.report_version_id
         JOIN repos r ON r.id = rv.repo_id
-        WHERE report_fts MATCH ? AND rv.archived=0 AND r.archived=0 LIMIT ?"""
-    knowledge_sql = """
-        SELECT 'knowledge' AS kind, r.id AS repo_id, r.full_name,
-               rv.id AS version_id, rv.version_no, NULL AS seq,
-               kp.statement AS title, NULL AS path_chain,
-               snippet(knowledge_fts, 0, '<mark>', '</mark>', '…', 16) AS snippet
-        FROM knowledge_fts
-        JOIN knowledge_points kp ON kp.id = knowledge_fts.rowid
-        JOIN report_versions rv ON rv.id = kp.report_version_id
-        JOIN repos r ON r.id = kp.repo_id
-        WHERE knowledge_fts MATCH ? AND rv.archived=0 AND r.archived=0 LIMIT ?"""
+        WHERE report_fts MATCH ? LIMIT ?"""
     repo_sql = """
         SELECT 'repo' AS kind, r.id AS repo_id, r.full_name,
-               NULL AS version_id, NULL AS version_no, NULL AS seq,
-               NULL AS title, NULL AS path_chain,
+               NULL AS version_id, NULL AS seq, NULL AS title,
                snippet(repo_fts, 1, '<mark>', '</mark>', '…', 16) AS snippet
         FROM repo_fts
         JOIN repos r ON r.id = repo_fts.rowid
-        WHERE repo_fts MATCH ? AND r.archived=0 LIMIT ?"""
+        WHERE repo_fts MATCH ? LIMIT ?"""
     hits: list[dict] = []
-    for sql in (report_sql, knowledge_sql, repo_sql):
+    for sql in (report_sql, repo_sql):
         for row in conn.execute(sql, (match, limit)):
             hit = dict(row)
-            # UX-41:服务端转义正文后仅保留 <mark> 白名单,防报告内容注入
-            hit["snippet"] = nh3.clean(_humanize(hit["snippet"]), tags={"mark"})
+            # 服务端转义正文后仅保留 <mark> 白名单,防报告内容注入
+            hit["snippet"] = nh3.clean(_STRIP.sub("", hit["snippet"]), tags={"mark"})
             hits.append(hit)
     return hits

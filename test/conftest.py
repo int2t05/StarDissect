@@ -5,5 +5,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "server"))
 
-# 测试进程一律不真跑报告站构建(npm 慢且碰文件系统);触发逻辑由 test_site 用缝验收
+from app import config  # noqa: E402
+
+# 测试进程一律不真跑报告站构建;触发逻辑由 test_site 用缝验收
 os.environ.setdefault("STARDISSECT_SITE_REBUILD", "0")
+# 不加载仓库根 .env:测试只用自己造的临时数据,不能碰到真实密钥
+config._ENV_LOADED = True

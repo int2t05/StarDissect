@@ -8,7 +8,8 @@ import re
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
-# 证据块契约(docs/v1.0/tech.md §5):> [type] 内容,与 agent 提示词同步维护
+# 证据块契约(docs/v1.0/tech.md §5):> [type] 内容,与 agent 提示词同步维护。
+# source 只为存量报告保留(新报告不读源码,不再产出);新报告只用后四类
 EVIDENCE_RE = re.compile(r"^\[(source|author|infer|external|unknown)\]\s*(.+)$", re.S)
 EVIDENCE_LABELS = {"source": "源码事实", "author": "作者说明", "infer": "分析推断", "external": "外部背景", "unknown": "证据不足"}
 
@@ -101,12 +102,9 @@ def _evidence_entry(kind: str, body: str) -> str:
 
 
 def _evidence_details(entries: list[tuple[str, str]]) -> str:
-    """连续证据(混合类型)合并为一个折叠块:单行摘要「证据 ×n」,展开看逐条标签与内容。
-    源码条目带 data-refs 供前端注入锚定 commit 的 GitHub 链接。"""
+    """连续证据(混合类型)合并为一个折叠块:单行摘要「证据 ×n」,展开看逐条标签与内容。"""
     n = len(entries)
     first_kind = entries[0][0]
-    refs = [b.strip() for k, b in entries if k == "source"]
-    refs_attr = f' data-refs="{html.escape(chr(31).join(refs), quote=True)}"' if refs else ""
     items = "".join(_evidence_entry(k, b) for k, b in entries)
     first_label = EVIDENCE_LABELS[first_kind]
     first_excerpt = entries[0][1].strip().replace("\n", " ")
@@ -114,7 +112,7 @@ def _evidence_details(entries: list[tuple[str, str]]) -> str:
     count_chip = f'<span class="ev-count">×{n}</span>' if n > 1 else ""
     summary = f'<span class="ev-label">{first_label}</span><span class="ev-snip">{html.escape(snip)}</span>{count_chip}'
     return (
-        f'<details class="ev ev-{first_kind}"{refs_attr}>'
+        f'<details class="ev ev-{first_kind}">'
         f'<summary>{summary}</summary>'
         f'<div class="ev-body">{items}</div></details>'
     )

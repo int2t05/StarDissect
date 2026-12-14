@@ -1,1 +1,1 @@
-# 同步器(ADR-0003):gidgethub 增量拉取 star 列表,过滤 fork/archive,入库与取消标记
+# 同步器:star 全量拉取,新仓库入列;只增不删

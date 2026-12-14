@@ -12,6 +12,7 @@ RULES = [
     ("UX-18 标点重复", re.compile(r"[,,;;::。、]{2,}"), "标点不应重复"),
     ("UX-19 半角标点误用", re.compile(r"[一-龥][,.!?;:](\s|$|[一-龥])"), "中文语境应使用全角标点"),
     ("UX-20 专有名词拼写", re.compile(r"\bGithub\b|\bh5\b|\bFED\b|\bIos\b"), "专有名词拼写不规范"),
+    ("UX-21 表情符号", re.compile(r"[\U0001F300-\U0001FAFF✅❌⭐❤️]"), "正文不使用 emoji"),
 ]
 
 def validate(text: str) -> list[dict]:

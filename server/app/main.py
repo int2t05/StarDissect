@@ -1,10 +1,9 @@
-# 应用装配:单进程 FastAPI(ADR-0001);调度+队列随 lifespan 启动(ADR-0004)
+# 应用装配:单进程 FastAPI;定时刷新列表与队列循环随 lifespan 启动
 import asyncio
 import contextlib
 import logging
 import logging.handlers
 import os
-from pathlib import Path
 from contextlib import asynccontextmanager
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -44,7 +43,7 @@ def setup_logging() -> None:
 
 
 def _step_once() -> bool:
-    # 工作线程内自建自管连接(sqlite 严格同线程);步骤与归档在同一连接完成
+    # 工作线程内自建自管连接(sqlite 严格同线程)
     conn = connect(config.db_path())
     try:
         return queue.step(conn, _execute)
@@ -66,37 +65,41 @@ async def _queue_loop():
 
 
 def _execute(task_id: int):
-    # 同步桥:工作线程独立连接;watcher 轮询终止请求(REQ-TASK-002)
+    # 同步桥:工作线程独立连接
     conn = connect(config.db_path())
     task = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
     repo = conn.execute("SELECT * FROM repos WHERE id=?", (task["repo_id"],)).fetchone()
     logger.info("任务开始 id=%s repo=%s turn_limit=%s time_limit=%ss", task_id, repo["full_name"], task["turn_limit"], task["time_limit_sec"])
-
-    async def _run():
-        run = asyncio.ensure_future(runner.run_task(conn, task, repo))
-        term = asyncio.ensure_future(_watch_terminate(run, task_id))
-        try:
-            return await run
-        finally:
-            term.cancel()
-
     try:
-        return asyncio.run(_run())
-    except asyncio.CancelledError:
-        raise
+        return asyncio.run(runner.run_task(conn, task, repo))
     except Exception:
         logger.exception("任务执行异常 id=%s repo=%s", task_id, repo["full_name"])
         raise
 
 
-async def _watch_terminate(run, task_id: int):
-    while True:
-        if task_id in queue.TERMINATE_REQUESTS:
-            queue.TERMINATE_REQUESTS.discard(task_id)
-            logger.info("任务被人工终止 id=%s", task_id)
-            run.cancel()
+async def _scheduled_refresh():
+    # 定时刷新列表:进行中或未配凭据则跳过本轮;失败记日志,下轮重试
+    conn = connect(config.db_path())
+    try:
+        if routes._flag(conn, "refreshing") == "1":
             return
-        await asyncio.sleep(config.TERMINATE_POLL_SEC)
+        token = config.load_settings(conn).get("github_token")
+        if not token:
+            logger.info("定时刷新跳过:未配置 GITHUB_TOKEN")
+            return
+        routes._set_flag(conn, "refreshing", "1")
+    finally:
+        conn.close()
+    from app import refresh
+
+    try:
+        await refresh.refresh(connect(config.db_path()), token)
+    except Exception:
+        logger.exception("定时刷新失败(下轮重试)")
+    finally:
+        done = connect(config.db_path())
+        routes._set_flag(done, "refreshing", "0")
+        done.close()
 
 
 def create_app(data_dir: str | None = None, workers: bool = True) -> FastAPI:
@@ -112,85 +115,52 @@ def create_app(data_dir: str | None = None, workers: bool = True) -> FastAPI:
         conn = connect(config.db_path())  # 生命周期内自建自管(事件循环线程)
         recovered = queue.recover(conn)
         if recovered:
-            logger.info("启动恢复:%d 个中断任务等待人工重试", recovered)
-        conn.execute("INSERT INTO settings(key, value) VALUES ('syncing','0')"
-                     " ON CONFLICT(key) DO UPDATE SET value='0'")  # 崩溃残留复位,手动/定时同步不再卡死
-        conn.commit()
-        # 启动自检:关键配置缺失时给出可行动提示
-        keys = {r["key"] for r in conn.execute("SELECT key FROM settings")}
-        for key, hint in (("github_token", "star 同步不可用"), ("ai_model", "分析任务不可用")):
-            if key not in keys:
-                logger.warning("启动自检:未配置 %s,%s", key, hint)
+            logger.info("启动恢复:%d 个中断任务,下次刷新列表时重新排队", recovered)
+        routes._set_flag(conn, "refreshing", "0")  # 崩溃残留复位,手动/定时刷新不再卡死
+        for key, hint in (("github_token", "列表刷新不可用"), ("ai_model", "分析任务不可用")):
+            if key not in config.load_settings(conn):
+                logger.warning("启动自检:未配置 %s,%s", key.upper(), hint)
+        # 报告站产物缺失时先构建一次(空站也给出首页);测试用 STARDISSECT_SITE_REBUILD=0 关停
+        if os.environ.get("STARDISSECT_SITE_REBUILD") != "0" and not config.reports_site_dist().exists():
+            from app import site
+
+            site.build_site(conn)
+        conn.close()
         scheduler = None
         loop_task = None
         if workers:
             loop_task = asyncio.create_task(_queue_loop())
             scheduler = AsyncIOScheduler()
-            async def _daily_sync():
-                # 定时同步(REQ-SYNC-001);进行中跳过本轮(REQ-SYNC-002);失败记日志,下轮重试
-                row = conn.execute("SELECT value FROM settings WHERE key='github_token'").fetchone()
-                flag = conn.execute("SELECT value FROM settings WHERE key='syncing'").fetchone()
-                if not row:
-                    logger.info("定时同步跳过:未配置 github_token")
-                    return
-                if flag and flag["value"] == "1":
-                    logger.info("定时同步跳过:手动同步进行中")
-                    return
-                from app.sync import syncer, updates
-
-                try:
-                    counts = await syncer.sync_star(conn, row["value"])
-                    logger.info("定时同步完成:%s", counts)
-                except Exception:
-                    logger.exception("定时同步失败(下轮重试)")
-                    return
-                # 同步顺带更新检测(手动建议式,仅存库提示;失败不影响同步结果)
-                try:
-                    stats = await updates.check_all(conn, row["value"])
-                    logger.info("定时更新检测:%s", stats)
-                except Exception:
-                    logger.exception("定时更新检测失败(下轮重试)")
-
-            scheduler.add_job(_daily_sync, "cron", **config.DAILY_SYNC_CRON)
+            scheduler.add_job(_scheduled_refresh, "cron", **config.REFRESH_CRON)
             scheduler.start()
-            logger.info("定时同步已注册:每 8 小时自动轮询 star 列表(cron %s)", config.DAILY_SYNC_CRON)
+            logger.info("定时刷新已注册:每 8 小时刷新仓库列表(cron %s)", config.REFRESH_CRON)
         yield
         if loop_task:
             loop_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await loop_task  # 等待循环退出,消除与调度器的关闭竞态
-            logger.warning("停机:进行中任务将标记中断,重启后由 recover 兜底等待人工重试")
+            logger.warning("停机:进行中任务将标记中断,下次刷新列表时重新排队")
         if scheduler:
             scheduler.shutdown(wait=False)
-        conn.close()
 
     app = FastAPI(title="StarDissect", lifespan=lifespan)
     app.include_router(routes.router)
     app.include_router(routes.public)
-    # /reports 报告阅读站在 /api 路由之后、SPA 之前:精确前缀不被 SPA 的 "/" 兜底吃掉(ADR-0009)
-    reports_dist = config.reports_site_dist()
-    if reports_dist.exists():
-        app.mount("/reports", StaticFiles(directory=reports_dist, html=True), name="reports")
-    dist = config.web_dist()
-    if dist.exists():
-        app.mount("/", StaticFiles(directory=dist, html=True), name="spa")
+    # 阅读站是唯一的前端;目录可能还不存在(启动时构建),所以不检查目录
+    app.mount("/reports", StaticFiles(directory=config.reports_site_dist(), html=True, check_dir=False), name="reports")
     return app
 
 
-def db_path() -> Path:
-    return config.db_path()
-
-
 def _seed_settings() -> None:
+    # .env / 环境变量 → settings 表:以环境为准写入,界面不再有设置页
     conn = connect(config.db_path())
-    # .env → settings 表:仅补缺,界面设置始终优先(REQ-CFG-001)
-    for env_key, setting_key in config.ENV_SEED_MAP.items():
+    for env_key, key in config.ENV_SEED_MAP.items():
         value = os.environ.get(env_key)
-        if not value:
-            continue
-        exists = conn.execute("SELECT 1 FROM settings WHERE key=?", (setting_key,)).fetchone()
-        if not exists:
-            conn.execute("INSERT INTO settings(key, value) VALUES (?,?)", (setting_key, value))
+        if value:
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, value),
+            )
     conn.commit()
     conn.close()
 

@@ -1,92 +1,394 @@
-/* StarDissect 报告站交互：主题同步、阅读排版设置、首页筛选、按需 Mermaid 渲染 */
+/* 报告站交互:主题、阅读排版、首页筛选/检索/键盘/刷新列表、报告页大纲/已读/进度/删除、Mermaid 按需渲染。
+   页面是构建期生成的静态 HTML,这里只做增强;接口不可用时页面仍然可读、可跳转。 */
 (() => {
   const root = document.documentElement;
   const THEME_KEY = 'sd-theme';
-  const SIZE_KEY = 'sd-reader-size';
-  const WIDTH_KEY = 'sd-reader-width';
-  const LH_KEY = 'sd-reader-lh';
-
-  const themeBtn = document.querySelector('[data-theme-toggle]');
-  if (themeBtn) {
-    themeBtn.addEventListener('click', () => {
-      const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
-      localStorage.setItem(THEME_KEY, next);
-      root.dataset.theme = next;
+  const READER_KEY = 'sd-reader';
+  const $ = (sel, el = document) => el.querySelector(sel);
+  const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
+  const json = (url, options) =>
+    fetch(url, options).then((r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
     });
-  }
+  const patchState = (id, body) =>
+    json(`/api/reports/${id}/state`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
 
-  let fontSize = Number(localStorage.getItem(SIZE_KEY) || 16);
-  if (Number.isNaN(fontSize) || fontSize < 14 || fontSize > 22) fontSize = 16;
-  const applyFont = () => {
-    root.style.setProperty('--sd-font-size', `${fontSize}px`);
-    localStorage.setItem(SIZE_KEY, String(fontSize));
-  };
-  applyFont();
-
-  const savedWidth = localStorage.getItem(WIDTH_KEY) || 'normal';
-  root.dataset.readerWidth = savedWidth;
-  const savedLh = localStorage.getItem(LH_KEY) || '1.75';
-  root.dataset.readerLh = savedLh;
-
-  document.querySelector('[data-font-dec]')?.addEventListener('click', () => {
-    fontSize = Math.max(14, fontSize - 1);
-    applyFont();
-  });
-  document.querySelector('[data-font-inc]')?.addEventListener('click', () => {
-    fontSize = Math.min(22, fontSize + 1);
-    applyFont();
+  /* ---- 主题:浅色默认,深色是显式选择 ---- */
+  $('[data-theme-toggle]')?.addEventListener('click', () => {
+    const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = next;
+    try { localStorage.setItem(THEME_KEY, next); } catch { /* 隐私模式:本次会话内有效 */ }
+    window.dispatchEvent(new CustomEvent('sd-theme', { detail: next }));
   });
 
-  const widthSel = document.querySelector('[data-width-select]');
-  if (widthSel) {
-    widthSel.value = savedWidth;
-    widthSel.addEventListener('change', () => {
-      root.dataset.readerWidth = widthSel.value;
-      localStorage.setItem(WIDTH_KEY, widthSel.value);
+  /* ---- Mermaid:页面有图才加载本地脚本;加载失败保留源码文本 ---- */
+  const diagrams = $$('.mermaid');
+  let mermaidReady = null;
+  const paintMermaid = () => {
+    if (!diagrams.length || !mermaidReady) return;
+    diagrams.forEach((node) => {
+      if (node.dataset.src === undefined) node.dataset.src = node.textContent;
+      node.textContent = node.dataset.src;
+      node.removeAttribute('data-processed');
     });
-  }
-
-  const lhSel = document.querySelector('[data-lh-select]');
-  if (lhSel) {
-    lhSel.value = savedLh;
-    lhSel.addEventListener('change', () => {
-      root.dataset.readerLh = lhSel.value;
-      localStorage.setItem(LH_KEY, lhSel.value);
-    });
-  }
-
-  /* 首页仓库搜索 */
-  const search = document.querySelector('[data-report-search]');
-  const rows = Array.from(document.querySelectorAll('[data-report-row]'));
-  const groups = Array.from(document.querySelectorAll('[data-month-group]'));
-  if (search && rows.length > 0) {
-    search.addEventListener('input', () => {
-      const q = search.value.trim().toLowerCase();
-      for (const r of rows) {
-        const ok = !q || (r.dataset.search || '').toLowerCase().includes(q);
-        r.classList.toggle('is-hidden', !ok);
-      }
-      for (const g of groups) {
-        const hasVisible = g.querySelector('[data-report-row]:not(.is-hidden)') !== null;
-        g.classList.toggle('is-hidden', !hasVisible);
-      }
-    });
-  }
-
-  /* 页面包含 Mermaid 图表时按需加载 Mermaid 渲染，无图表时零开销 */
-  const mermaidNodes = document.querySelectorAll('.mermaid');
-  if (mermaidNodes.length > 0) {
-    import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs')
-      .then(({ default: mermaid }) => {
-        mermaid.initialize({
-          startOnLoad: false,
-          theme: root.dataset.theme === 'dark' ? 'dark' : 'neutral',
-          securityLevel: 'strict',
-        });
-        mermaid.run({ nodes: mermaidNodes });
+    mermaidReady
+      .then((mermaid) => {
+        mermaid.initialize({ startOnLoad: false, theme: root.dataset.theme === 'dark' ? 'dark' : 'neutral', securityLevel: 'strict' });
+        return mermaid.run({ nodes: diagrams });
       })
-      .catch(() => {
-        /* 离线环境降级保留原始 Mermaid 源码文本 */
+      .catch(() => { /* 渲染失败:保留 Mermaid 源码文本 */ });
+  };
+  if (diagrams.length) {
+    mermaidReady = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = '/reports/assets/vendor/mermaid.min.js';
+      script.onload = () => (window.mermaid ? resolve(window.mermaid) : reject(new Error('mermaid 未就绪')));
+      script.onerror = () => reject(new Error('mermaid 加载失败'));
+      document.head.appendChild(script);
+    });
+    mermaidReady.then(paintMermaid, () => {});
+    window.addEventListener('sd-theme', paintMermaid);
+  }
+
+  /* ================= 首页 ================= */
+  const listing = $('[data-listing]');
+  if (listing) {
+    const rows = $$('[data-row]', listing);
+    const months = $$('[data-month]', listing);
+    const flags = new Map(rows.map((r) => [r.dataset.id, { read: r.dataset.read === '1', favorited: false }]));
+    const view = { filter: 'all', active: -1 };
+
+    const visibleRows = () => rows.filter((r) => !r.classList.contains('is-hidden'));
+    const paintFlags = () => {
+      rows.forEach((r) => {
+        const f = flags.get(r.dataset.id);
+        r.classList.toggle('is-unread', !f.read);
+        r.classList.toggle('is-fav', !!f.favorited);
       });
+      const unread = rows.filter((r) => !flags.get(r.dataset.id).read).length;
+      const stat = $('[data-unread-stat]');
+      if (stat) stat.textContent = ` · ${unread} 篇未读`;
+    };
+    const paintFilter = () => {
+      let shown = 0;
+      rows.forEach((r) => {
+        const f = flags.get(r.dataset.id);
+        const ok = view.filter === 'all' || (view.filter === 'unread' ? !f.read : !!f.favorited);
+        r.classList.toggle('is-hidden', !ok);
+        if (ok) shown += 1;
+      });
+      months.forEach((m) => m.classList.toggle('is-hidden', !$('[data-row]:not(.is-hidden)', m)));
+      $('[data-empty]')?.classList.toggle('is-hidden', shown > 0);
+      const count = $('[data-listing-count]');
+      if (count) count.textContent = `${shown} 篇`;
+      if (view.active >= 0 && rows[view.active]?.classList.contains('is-hidden')) view.active = -1;
+      rows.forEach((r, i) => r.classList.toggle('is-active', i === view.active));
+    };
+    const move = (step) => {
+      const list = visibleRows();
+      if (!list.length) return;
+      const at = list.indexOf(rows[view.active]);
+      const next = at < 0 ? (step > 0 ? 0 : list.length - 1) : Math.min(list.length - 1, Math.max(0, at + step));
+      view.active = rows.indexOf(list[next]);
+      rows.forEach((r, i) => r.classList.toggle('is-active', i === view.active));
+      list[next].scrollIntoView({ block: 'nearest' });
+    };
+    const toggle = async (field) => {
+      if (view.active < 0) return;
+      const row = rows[view.active];
+      const f = flags.get(row.dataset.id);
+      const before = f[field];
+      f[field] = !before;
+      paintFlags();
+      paintFilter();
+      try {
+        await patchState(row.dataset.id, { [field]: f[field] });
+      } catch {
+        f[field] = before;  // 失败回滚,界面不撒谎
+        paintFlags();
+        paintFilter();
+      }
+    };
+
+    $$('.chip').forEach((c) => c.addEventListener('click', () => {
+      view.filter = c.dataset.state;
+      view.active = -1;
+      $$('.chip').forEach((x) => x.classList.toggle('is-active', x === c));
+      paintFilter();
+    }));
+
+    // 已读/收藏以库为准:构建时的标记可能已过期
+    json('/api/entries')
+      .then((entries) => {
+        entries.forEach((e) => {
+          const f = flags.get(String(e.id));
+          if (f) { f.read = !!e.read; f.favorited = !!e.favorited; }
+        });
+        paintFlags();
+        paintFilter();
+      })
+      .catch(() => { /* 降级:沿用构建时的已读标记 */ });
+
+    /* ---- 刷新列表:后端同步 star 与 Trending,补排缺报告的仓库 ---- */
+    const refreshBtn = $('[data-refresh]');
+    const note = $('[data-refresh-note]');
+    const say = (text) => {
+      if (!note) return;
+      note.textContent = text;
+      note.classList.remove('is-hidden');
+    };
+    refreshBtn?.addEventListener('click', async () => {
+      refreshBtn.disabled = true;
+      try {
+        const res = await json('/api/refresh', { method: 'POST' });
+        say(res.merged
+          ? '正在刷新中,新报告生成后出现在列表里。'
+          : '已开始刷新:同步 star 与 Trending,缺报告的仓库会自动排队分析。');
+      } catch {
+        say('刷新没有启动,请检查 GITHUB_TOKEN 配置。');
+      } finally {
+        refreshBtn.disabled = false;
+      }
+    });
+
+    /* ---- 全文检索:防抖 200ms,结果按「报告 / 仓库」分组,↑↓ 环绕,回车跳转 ---- */
+    const input = $('[data-search-input]');
+    const panel = $('[data-search-panel]');
+    let hits = [];
+    let hitActive = -1;
+    let timer = null;
+    const hitUrl = (h) => {
+      if (h.kind === 'repo') return '/reports/';
+      const base = `/reports/${h.full_name.replace('/', '__')}/${h.version_id}/`;
+      return h.seq !== null && h.seq !== undefined ? `${base}#sec-${h.seq}` : base;
+    };
+    const paintHitActive = () => {
+      $$('.hit', panel).forEach((b) => b.classList.toggle('is-active', Number(b.dataset.index) === hitActive));
+      $$('.hit.is-active', panel)[0]?.scrollIntoView({ block: 'nearest' });
+    };
+    const paintHits = () => {
+      if (!panel) return;
+      panel.textContent = '';
+      if (!hits.length) {
+        const empty = document.createElement('p');
+        empty.className = 'search-empty';
+        empty.textContent = '没有找到相关内容';
+        panel.appendChild(empty);
+        return;
+      }
+      const groups = new Map();
+      hits.forEach((h) => {
+        const key = h.kind === 'repo' ? '仓库' : `${h.full_name} · 报告`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(h);
+      });
+      for (const [name, items] of groups) {
+        const label = document.createElement('div');
+        label.className = 'search-group';
+        label.textContent = name;
+        panel.appendChild(label);
+        for (const h of items) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'hit';
+          btn.dataset.index = String(hits.indexOf(h));
+          const title = document.createElement('span');
+          title.className = 'hit-title';
+          title.textContent = h.title || h.full_name;
+          const snip = document.createElement('span');
+          snip.className = 'hit-snip';
+          snip.innerHTML = h.snippet || '';  // 服务端已转义,只保留 <mark>
+          btn.append(title, snip);
+          btn.addEventListener('click', () => location.assign(hitUrl(h)));
+          panel.appendChild(btn);
+        }
+      }
+      paintHitActive();
+    };
+    const search = (q) => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        hitActive = -1;
+        if (!q) { hits = []; panel?.classList.add('is-hidden'); return; }
+        try {
+          hits = await json(`/api/search?q=${encodeURIComponent(q)}&limit=20`);
+        } catch {
+          hits = [];
+        }
+        paintHits();
+        panel?.classList.remove('is-hidden');
+      }, 200);
+    };
+    input?.addEventListener('input', () => search(input.value.trim()));
+    input?.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;  // 输入法组词的回车不算跳转
+      if (e.key === 'ArrowDown' && hits.length) { e.preventDefault(); hitActive = (hitActive + 1) % hits.length; paintHitActive(); }
+      else if (e.key === 'ArrowUp' && hits.length) { e.preventDefault(); hitActive = (hitActive - 1 + hits.length) % hits.length; paintHitActive(); }
+      else if (e.key === 'Enter' && hitActive >= 0) { e.preventDefault(); location.assign(hitUrl(hits[hitActive])); }
+      else if (e.key === 'Escape') { input.value = ''; hits = []; panel?.classList.add('is-hidden'); input.blur(); }
+    });
+
+    /* ---- 键盘:j/k 移动,o/Enter 打开,m 已读,f 收藏,/ 搜索,? 帮助 ---- */
+    const help = $('[data-help]');
+    let gPending = false;
+    window.addEventListener('keydown', (e) => {
+      const tag = e.target instanceof HTMLElement ? e.target.tagName : '';
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Escape') { help?.classList.add('is-hidden'); return; }
+      if (gPending) {
+        gPending = false;
+        if (e.key === 'g') window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      if (e.key === 'g') { gPending = true; setTimeout(() => { gPending = false; }, 800); return; }
+      if (e.key === 'G') window.scrollTo({ top: document.body.scrollHeight });
+      else if (e.key === '/') { e.preventDefault(); input?.focus(); }
+      else if (e.key === '?') help?.classList.toggle('is-hidden');
+      else if (e.key === 'j') move(1);
+      else if (e.key === 'k') move(-1);
+      else if ((e.key === 'o' || e.key === 'Enter') && view.active >= 0) $('a', rows[view.active])?.click();
+      else if (e.key === 'm') toggle('read');
+      else if (e.key === 'f') toggle('favorited');
+    });
+    help?.addEventListener('click', () => help.classList.add('is-hidden'));
+
+    paintFlags();
+    paintFilter();
+  }
+
+  /* ================= 报告页 ================= */
+  const reader = $('.reader');
+  if (reader) {
+    /* ---- 阅读排版:字号 15–21,行宽三档,行高三档;记在本地 ---- */
+    const prefs = { size: 17, width: 'normal', lh: '1.8' };
+    try { Object.assign(prefs, JSON.parse(localStorage.getItem(READER_KEY) || '{}')); } catch { /* 用默认值 */ }
+    if (!(prefs.size >= 15 && prefs.size <= 21)) prefs.size = 17;
+    if (!['narrow', 'normal', 'wide'].includes(prefs.width)) prefs.width = 'normal';
+    if (!['1.6', '1.8', '2.0'].includes(prefs.lh)) prefs.lh = '1.8';
+    const paintPrefs = () => {
+      root.style.setProperty('--sd-font-size', `${prefs.size}px`);
+      root.dataset.readerWidth = prefs.width;
+      root.dataset.readerLh = prefs.lh;
+      const value = $('[data-font-value]');
+      if (value) value.textContent = String(prefs.size);
+      const width = $('[data-width-select]');
+      if (width) width.value = prefs.width;
+      const lh = $('[data-lh-select]');
+      if (lh) lh.value = prefs.lh;
+      try { localStorage.setItem(READER_KEY, JSON.stringify(prefs)); } catch { /* 隐私模式 */ }
+    };
+    paintPrefs();
+    $('[data-font-dec]')?.addEventListener('click', () => { prefs.size = Math.max(15, prefs.size - 1); paintPrefs(); });
+    $('[data-font-inc]')?.addEventListener('click', () => { prefs.size = Math.min(21, prefs.size + 1); paintPrefs(); });
+    $('[data-width-select]')?.addEventListener('change', (e) => { prefs.width = e.target.value; paintPrefs(); });
+    $('[data-lh-select]')?.addEventListener('change', (e) => { prefs.lh = e.target.value; paintPrefs(); });
+
+    // 报告 id 取自路径 /reports/{slug}/{id}/
+    const id = location.pathname.split('/').filter((p) => /^\d+$/.test(p)).pop();
+
+    /* ---- 已读 / 收藏:以库为准,写库失败则回滚 ---- */
+    const bindToggle = (sel, field) => {
+      const btn = $(sel);
+      if (!btn || !id) return;
+      btn.addEventListener('click', async () => {
+        const on = btn.getAttribute('aria-pressed') !== '1';
+        btn.setAttribute('aria-pressed', on ? '1' : '0');
+        try {
+          await patchState(id, { [field]: on });
+        } catch {
+          btn.setAttribute('aria-pressed', on ? '0' : '1');
+        }
+      });
+    };
+    bindToggle('[data-read-toggle]', 'read');
+    bindToggle('[data-fav-toggle]', 'favorited');
+    if (id) {
+      json(`/api/reports/${id}/state`)
+        .then((s) => {
+          $('[data-read-toggle]')?.setAttribute('aria-pressed', s.read ? '1' : '0');
+          $('[data-fav-toggle]')?.setAttribute('aria-pressed', s.favorited ? '1' : '0');
+        })
+        .catch(() => { /* 取不到就沿用构建时的标记 */ });
+    }
+
+    /* ---- 删除报告:点两次确认;后端连同仓库列表里的对应项一起删 ---- */
+    const del = $('[data-delete-report]');
+    if (del && id) {
+      let armed = 0;
+      const disarm = () => { clearTimeout(armed); armed = 0; del.textContent = '删除报告'; };
+      del.addEventListener('click', async () => {
+        if (!armed) {
+          del.textContent = '再点一次确认删除';
+          armed = setTimeout(disarm, 4000);
+          return;
+        }
+        disarm();
+        del.disabled = true;
+        try {
+          await json(`/api/reports/${id}`, { method: 'DELETE' });
+          location.assign('/reports/');
+        } catch {
+          del.disabled = false;
+          del.textContent = '删除失败,重试';
+        }
+      });
+    }
+
+    /* ---- 大纲高亮 + 阅读进度(高水位由服务端保证不回退) ---- */
+    const links = $$('.rail-right .toc-link');
+    const headings = links.map((l) => document.getElementById(`sec-${l.dataset.seq}`)).filter(Boolean);
+    const inlineToc = $('.toc-inline');
+    let current = -1;
+    const spy = () => {
+      let idx = -1;
+      headings.forEach((h, i) => { if (h.getBoundingClientRect().top <= 120) idx = i; });
+      if (idx !== current) {
+        current = idx;
+        links.forEach((l, i) => l.classList.toggle('is-active', i === idx));
+      }
+    };
+    window.addEventListener('scroll', spy, { passive: true });
+    spy();
+    $$('.toc-link').forEach((l) => l.addEventListener('click', () => inlineToc?.removeAttribute('open')));
+
+    let lastSeq = -1;
+    let lastTop = -1;
+    let saveTimer = null;
+    const save = () => {
+      if (!id) return;
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      const top = max > 0 ? Math.round((window.scrollY / max) * 1000) / 10 : 0;
+      const seq = current >= 0 ? Number(headings[current].dataset.seq) : 0;
+      if (seq === lastSeq && Math.abs(top - lastTop) < 5) return;
+      lastSeq = seq;
+      lastTop = top;
+      json(`/api/reports/${id}/progress`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ anchor_seq: seq, top_percent: top, bottom_percent: top }),
+      }).catch(() => { /* 进度上报失败不影响阅读 */ });
+    };
+    window.addEventListener('scroll', () => { clearTimeout(saveTimer); saveTimer = setTimeout(save, 1200); }, { passive: true });
+
+    /* ---- 续读:进入默认在开头,有进度时给出「继续上次阅读」 ---- */
+    if (id) {
+      json(`/api/reports/${id}/progress`)
+        .then((p) => {
+          if (!p || (p.anchor_seq === 0 && p.top_percent < 5)) return;
+          const target = document.getElementById(`sec-${p.anchor_seq}`);
+          const chip = $('[data-resume]');
+          if (!target || !chip) return;
+          chip.href = `#sec-${p.anchor_seq}`;
+          chip.textContent = `继续上次阅读 · ${target.textContent.trim().slice(0, 18)}`;
+          chip.classList.remove('is-hidden');
+          chip.addEventListener('click', () => chip.classList.add('is-hidden'));
+        })
+        .catch(() => {});
+    }
   }
 })();

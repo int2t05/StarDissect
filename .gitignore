@@ -1,8 +1,6 @@
 # 运行产物与依赖不入库
 data/
 server/.venv/
-node_modules/
-web/dist/
 __pycache__/
 *.pyc
 .env
@@ -10,11 +8,8 @@ __pycache__/
 # 外部参考仓库(自带 .git,仅本地研读)
 reference/
 
-# 报告导出产物
-exports/
-
-# 报告阅读站(reports-site/):脚手架与主题入库;内容树由导出器生成、依赖与产物不入库
-reports-site/src/
-reports-site/.vitepress/cache/
-reports-site/test/fixtures/mermaid/.vitepress/cache/
+# 报告阅读站产物(reports-site/dist 由后端构建)
 reports-site/dist/
+
+# 早先批量导出的 Markdown(本地文件,项目已不再生成)
+exports/

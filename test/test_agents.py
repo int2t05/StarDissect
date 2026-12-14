@@ -1,14 +1,17 @@
-# 分析 agent 测试:工具集(真实文件系统)、克隆(真实 git)、落库(真实 DB)
+# 分析 agent 测试:仓库快照与工具集(HTTP 走 httpx.MockTransport)、落库(真实 DB)
 # LLM 端到端为真实调用:仅当显式设 STARDISSECT_IT_LLM=1 且有密钥时运行,否则跳过
+import json
 import os
-import subprocess
 
+import httpx
 import pytest
 
+from app import config
 from app.agents import prompts, runner, tools
-from app.agents.runner import ClassificationResult, KnowledgePoint, ReportDraft, Section
+from app.agents.runner import ReportDraft, Section
 from app.db import connect, init_db
 from app.search import indexer
+from app.tasks.queue import TaskLimited
 
 
 @pytest.fixture()
@@ -19,31 +22,18 @@ def db(tmp_path):
 
 
 @pytest.fixture()
-def repo_dir(tmp_path):
-    # 真实 git 仓库:本地 init + 提交,供 prepare_clone 走 file:// 真实克隆
-    src = tmp_path / "src"
-    (src / "pkg").mkdir(parents=True)
-    (src / "README.md").write_text("# demo\n\n一个示例仓库", encoding="utf-8")
-    (src / "pkg" / "core.py").write_text("def run():\n    return 42\n", encoding="utf-8")
-    subprocess.run(["git", "init", "-q"], cwd=src, check=True)
-    subprocess.run(["git", "-C", str(src), "add", "."], check=True)
-    subprocess.run(["git", "-C", str(src), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], check=True)
-    return src
-
-
-def test_prepare_clone_real_git(tmp_path, repo_dir):
-    dest, sha = runner.prepare_clone("o/r", f"file://{repo_dir}", clones_dir=tmp_path / "clones")
-    assert (dest / "pkg" / "core.py").exists()
-    assert len(sha) == 40
-    # 幂等:已存在则复用
-    dest2, sha2 = runner.prepare_clone("o/r", f"file://{repo_dir}", clones_dir=tmp_path / "clones")
-    assert sha2 == sha
+def snapshot():
+    return tools.RepoSnapshot(
+        full_name="o/r", description="示例", topics=["cli"], license="MIT", stars=1234,
+        created_at="2024-01-01", pushed_at="2026-12-10", default_branch="main", head_sha="a" * 40,
+        languages={"Rust": 900, "Shell": 100}, readme="# demo\n\n一个示例仓库",
+        tree=["src/", "src/core/", "docs/", "docs/usage.md", "README.md", "Cargo.toml"],
+    )
 
 
 @pytest.fixture()
-def deps(tmp_path, repo_dir):
-    dest, _ = runner.prepare_clone("o/r", f"file://{repo_dir}", clones_dir=tmp_path / "clones")
-    return tools.AgentDeps(clone_root=dest, repo_name="o/r")
+def deps(snapshot):
+    return tools.AgentDeps(snapshot=snapshot, github_token="t")
 
 
 class _Ctx:
@@ -51,152 +41,259 @@ class _Ctx:
         self.deps = deps
 
 
-async def test_read_file_line_numbers(deps):
-    out = await tools.read_file(_Ctx(deps), "pkg/core.py")
-    assert "1: def run():" in out and "2:     return 42" in out
+def _mock_client(handler):
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
-async def test_read_file_rejects_escape(deps):
-    from pathlib import Path
+_META = {
+    "full_name": "o/r", "description": "示例", "homepage": "https://example.com", "topics": ["cli"],
+    "license": {"spdx_id": "MIT"}, "stargazers_count": 1234, "created_at": "2024-01-01T00:00:00Z",
+    "pushed_at": "2026-12-10T00:00:00Z", "default_branch": "main",
+}
+_TREE = {
+    "truncated": False,
+    "tree": [
+        {"path": "src", "type": "tree"}, {"path": "src/main.rs", "type": "blob"},
+        {"path": "src/core", "type": "tree"}, {"path": "src/core/lib.rs", "type": "blob"},
+        {"path": "docs", "type": "tree"}, {"path": "docs/usage.md", "type": "blob"},
+        {"path": "docs/deep/a/b/c.md", "type": "blob"}, {"path": "docs/a/b/c/d/e/f.md", "type": "blob"},
+        {"path": "README.md", "type": "blob"}, {"path": "Cargo.toml", "type": "blob"},
+        {"path": "node_modules", "type": "tree"}, {"path": "node_modules/x/README.md", "type": "blob"},
+    ],
+}
 
-    deps.clone_root = Path(deps.clone_root)
-    with pytest.raises(ValueError, match="越界"):
-        await tools.read_file(_Ctx(deps), "../../etc/passwd")
+
+def _snapshot_handler(calls):
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        path = request.url.path
+        if path == "/repos/o/r":
+            return httpx.Response(200, json=_META)
+        if path == "/repos/o/r/commits":
+            return httpx.Response(200, json=[{"sha": "b" * 40}])
+        if path == "/repos/o/r/readme":
+            return httpx.Response(200, text="# demo\n\n一个示例仓库")
+        if path == "/repos/o/r/languages":
+            return httpx.Response(200, json={"Rust": 900, "Shell": 100})
+        if path == f"/repos/o/r/git/trees/{'b' * 40}":
+            return httpx.Response(200, json=_TREE)
+        return httpx.Response(404)
+
+    return handler
 
 
-async def test_search_code_hits_with_lines(deps):
-    out = await tools.search_code(_Ctx(deps), "return 42")
-    assert "pkg/core.py:2:" in out
+# ---------- 仓库快照与工具 ----------
+
+async def test_fetch_snapshot_builds_docs_only_snapshot(monkeypatch):
+    calls = []
+    monkeypatch.setattr(tools, "_github_client", lambda token: _mock_client(_snapshot_handler(calls)))
+    s = await tools.fetch_snapshot("o/r", "t")
+    assert s.head_sha == "b" * 40 and s.default_branch == "main"
+    assert s.readme.startswith("# demo") and s.languages == {"Rust": 900, "Shell": 100}
+    assert s.license == "MIT" and s.stars == 1234 and s.topics == ["cli"]
+    # 目录摘要只留浅层目录与可读文档/清单(文档最多 5 层):源码、依赖目录、过深的文档都不进
+    assert {"src/", "src/core/", "docs/", "docs/usage.md", "docs/deep/a/b/c.md", "README.md", "Cargo.toml"} <= set(s.tree)
+    assert "src/main.rs" not in s.tree and "src/core/lib.rs" not in s.tree
+    assert not any("node_modules" in p for p in s.tree)
+    assert "docs/a/b/c/d/e/f.md" not in s.tree
+    assert s.tree_truncated is False
 
 
-async def test_list_dir(deps):
-    out = await tools.list_dir(_Ctx(deps), ".")
-    assert "d pkg" in out and "f README.md" in out
+async def test_fetch_snapshot_missing_repo_fails_without_retry(monkeypatch):
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(404)
+
+    monkeypatch.setattr(config, "SNAPSHOT_BACKOFF_SEC", 0)
+    monkeypatch.setattr(tools, "_github_client", lambda token: _mock_client(handler))
+    with pytest.raises(RuntimeError, match="仓库快照获取失败"):
+        await tools.fetch_snapshot("o/none", "t")
+    assert calls == ["/repos/o/none"]  # 404 不重试
 
 
-def test_persist_report_replaces_old_version(db):
-    # 每仓库仅保留最新一份报告(DEC-06 修订):新版本替换旧版本,分析序号延续
-    db.execute("INSERT INTO repos(id, full_name, status) VALUES (1, 'o/r', '分析中')")
-    db.execute("INSERT INTO classifications(repo_id, type, reason, confidence, source) VALUES (1, '框架/库/SDK', '初判', '中', 'auto')")
-    db.commit()
-    draft = ReportDraft(
+async def test_fetch_snapshot_retries_transport_error(monkeypatch):
+    calls = []
+    flaky = {"left": 1}
+
+    def handler(request):
+        if flaky["left"]:
+            flaky["left"] -= 1
+            raise httpx.ConnectError("抖动", request=request)
+        return _snapshot_handler(calls)(request)
+
+    monkeypatch.setattr(config, "SNAPSHOT_BACKOFF_SEC", 0)
+    monkeypatch.setattr(tools, "_github_client", lambda token: _mock_client(handler))
+    s = await tools.fetch_snapshot("o/r", "t")
+    assert s.full_name == "o/r"
+    assert len(calls) == 5  # 第一次抖动,重试后补齐五个请求
+
+
+async def test_read_doc_allows_docs_and_rejects_source(deps, monkeypatch):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, request.url.params.get("ref"), request.headers.get("accept")))
+        if request.url.path == "/repos/o/r/contents/README.md":
+            return httpx.Response(200, text="文档正文")
+        return httpx.Response(404)
+
+    monkeypatch.setattr(tools, "_github_client", lambda token: _mock_client(handler))
+    assert await tools.read_doc(_Ctx(deps), "README.md") == "文档正文"
+    assert seen == [("/repos/o/r/contents/README.md", "a" * 40, "application/vnd.github.raw")]  # 锚定快照版本
+    assert (await tools.read_doc(_Ctx(deps), "src/main.rs")).startswith("不是可读文档")
+    assert await tools.read_doc(_Ctx(deps), "../secret.md") == "路径不合法: ../secret.md"
+    assert await tools.read_doc(_Ctx(deps), "nope.md") == "文件不存在: nope.md"
+    assert await tools.read_doc(_Ctx(deps), "node_modules/x/README.md") == "路径不合法: node_modules/x/README.md"
+
+
+@pytest.mark.parametrize("path, ok", [
+    ("README.md", True), ("docs/guide/intro.rst", True), ("Cargo.toml", True), ("package.json", True),
+    (".github/workflows/ci.yml", True), ("src/main.rs", False), ("app/server.py", False),
+    ("Makefile", True), ("scripts/setup.sh", False), ("notes.txt", True),
+])
+def test_is_doc_whitelist(path, ok):
+    assert tools.is_doc(path) is ok
+
+
+async def test_list_tree_respects_path_and_depth(deps):
+    root = await tools.list_tree(_Ctx(deps))
+    assert "d src" in root and "d docs" in root and "f README.md" in root and "f Cargo.toml" in root
+    assert "f src/core/" not in root  # depth=2:二级目录内的条目不展开
+    docs = await tools.list_tree(_Ctx(deps), "docs")
+    assert docs == "f docs/usage.md"
+    assert (await tools.list_tree(_Ctx(deps), "src/core", 1)).startswith("(")
+
+
+async def test_repo_overview_summarises_snapshot(deps):
+    text = await tools.repo_overview(_Ctx(deps))
+    assert "仓库: o/r" in text and "Rust 90.0%" in text and "Shell 10.0%" in text
+    assert "README.md" in text and "Cargo.toml" in text and "a" * 7 in text
+    assert "一个示例仓库" in text
+
+
+async def test_web_fetch_returns_readable_text(deps, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/ok":
+            return httpx.Response(200, text=(
+                "<html><head><title>向量数据库</title><script>var x = 1;</script></head>"
+                "<body><h1>标题</h1><p>第一段</p><p>第二段</p></body></html>"
+            ))
+        return httpx.Response(404)
+
+    monkeypatch.setattr(tools, "_web_client", lambda: _mock_client(handler))
+    out = await tools.web_fetch(_Ctx(deps), "https://example.com/ok")
+    assert "标题: 向量数据库" in out and "第一段" in out and "第二段" in out
+    assert "var x" not in out and "<p>" not in out
+    assert (await tools.web_fetch(_Ctx(deps), "ftp://example.com")).startswith("不是 http(s) 链接")
+    assert (await tools.web_fetch(_Ctx(deps), "https://example.com/missing")).startswith("获取失败")
+
+
+# ---------- 落库 ----------
+
+def _draft():
+    return ReportDraft(
+        tagline="一句话定位",
         sections=[
-            Section(title="定位与概览", body="这是 **概览**。\n\n> [source] pkg/core.py:1-2"),
+            Section(title="项目定位", body="这是 **定位**。\n\n> [author] 见官方说明 (https://example.com/post, 2026-10-01)"),
+            Section(title="01 编程语言与代码品味", body="### 所有权\n\n编译器管内存。"),
             Section(title="可迁移经验", body="结论:函数即接口。"),
         ],
-        knowledge_points=[KnowledgePoint(statement="run() 返回常量 42", evidence=[])],
-        classification_correction=ClassificationResult(type="应用/平台/服务", reason="深读判定", confidence="高"),
     )
-    v1 = runner.persist_report(db, 1, task_id=None, commit_anchor="a" * 40, draft=draft)
-    assert v1 == 1
-    v2 = runner.persist_report(db, 1, task_id=None, commit_anchor="a" * 40, draft=draft)
-    assert v2 == 2  # 序号=累计分析次数,替换后仍延续
-    rows = db.execute("SELECT id, version_no FROM report_versions").fetchall()
-    assert len(rows) == 1 and rows[0]["id"] == v2 and rows[0]["version_no"] == 2
-    # 旧版本连带物清除,最新版本完整
-    assert db.execute("SELECT COUNT(*) c FROM report_sections WHERE report_version_id=1").fetchone()["c"] == 0
-    assert db.execute("SELECT COUNT(*) c FROM knowledge_points WHERE report_version_id=1").fetchone()["c"] == 0
-    assert db.execute("SELECT COUNT(*) c FROM knowledge_fts").fetchone()["c"] == 1
-    # 深读修正留痕(REQ-CLS-004)
-    hist = db.execute("SELECT old_type, new_type FROM classification_history").fetchone()
-    assert (hist["old_type"], hist["new_type"]) == ("框架/库/SDK", "应用/平台/服务")
-    # FTS 可检索(知识点 + 章节,均来自最新版)
-    indexer.index_repo(db, 1)
+
+
+def test_persist_report_writes_report_sections_and_index(db):
+    db.execute("INSERT INTO repos(id, full_name) VALUES (1, 'o/r')")
     db.commit()
-    kinds = {r["kind"] for r in indexer.search(db, "概览")}
-    assert "report" in kinds
-    kinds2 = {r["kind"] for r in indexer.search(db, "常量")}
-    assert "knowledge" in kinds2
+    report_id = runner.persist_report(db, 1, task_id=None, commit_anchor="a" * 40, draft=_draft())
+
+    row = db.execute("SELECT repo_id, markdown, meta_json FROM report_versions WHERE id=?", (report_id,)).fetchone()
+    assert row["repo_id"] == 1 and row["markdown"].startswith("## 项目定位")
+    meta = json.loads(row["meta_json"])
+    assert meta["tagline"] == "一句话定位" and meta["commit_anchor"] == "a" * 40
+    # 结构校验:定位 + 01 板块命中;「可迁移经验」是旧报告的章节名,记为自造
+    assert meta["structure_check"]["covered_sections"] == ["01 编程语言与代码品味"]
+    assert meta["structure_check"]["unknown_sections"] == ["可迁移经验"]
+    # 章节与检索:报告域可按章节命中
+    assert db.execute("SELECT COUNT(*) FROM report_sections WHERE report_version_id=?", (report_id,)).fetchone()[0] == 4
+    hits = [h for h in indexer.search(db, "定位") if h["kind"] == "report"]
+    assert hits and hits[0]["version_id"] == report_id and hits[0]["seq"] == 0
 
 
-def test_persist_locked_classification_not_corrected(db):
-    db.execute("INSERT INTO repos(id, full_name, status) VALUES (1, 'o/r', '分析中')")
-    db.execute("INSERT INTO classifications(repo_id, type, reason, confidence, source, locked) VALUES (1, '框架/库/SDK', '人工', '高', 'manual_lock', 1)")
+def test_persist_report_drops_when_repo_removed(db):
+    # 分析期间用户删除了报告:不落库,任务按流程性终止归档
+    db.execute("INSERT INTO repos(id, full_name) VALUES (1, 'o/r')")
     db.commit()
-    draft = ReportDraft(
-        sections=[Section(title="定位", body="内容")],
-        classification_correction=ClassificationResult(type="应用/平台/服务", reason="深读判定", confidence="高"),
-    )
-    runner.persist_report(db, 1, task_id=None, commit_anchor="a" * 40, draft=draft)
-    # 锁定不被覆盖,无修正留痕(REQ-CLS-003)
-    assert db.execute("SELECT type FROM classifications").fetchone()["type"] == "框架/库/SDK"
-    assert db.execute("SELECT COUNT(*) c FROM classification_history").fetchone()["c"] == 0
+    db.execute("DELETE FROM repos WHERE id=1")
+    db.commit()
+    with pytest.raises(TaskLimited, match="仓库已被移出"):
+        runner.persist_report(db, 1, task_id=None, commit_anchor="a" * 40, draft=_draft())
+    assert db.execute("SELECT COUNT(*) FROM report_versions").fetchone()[0] == 0
 
 
-def test_structure_check_does_not_require_a_diagram_quota():
-    titles = ["定位：入口与边界", "系统设计：模块关系", "流程：请求如何执行", "取舍：数据存储", "经验：扩展方式"]
-    sections = [{"title": title, "level": 2} for title in titles]
+# ---------- 结构校验 ----------
 
-    result = runner._structure_check("\n\n".join(f"## {title}" for title in titles), sections)
-
-    assert result == {
-        "mermaid_blocks": 0,
-        "heading_counts": {"h2": 5, "h3": 0},
-        "missing_base_sections": [],
-        "issues": [],
-    }
+def _check(titles, md=""):
+    return runner._structure_check(md, [{"title": t, "level": 2} for t in titles])
 
 
-def test_structure_check_records_nested_heading_levels():
-    sections = [{"title": "系统设计", "level": 2}, {"title": "写入路径", "level": 3}]
-
-    result = runner._structure_check("## 系统设计\n\n### 写入路径", sections)
-
-    assert result["heading_counts"] == {"h2": 1, "h3": 1}
-
-
-def test_structure_check_still_reports_missing_base_topics():
-    result = runner._structure_check("## 定位概览", [{"title": "定位概览"}])
-
-    assert result["missing_base_sections"] == ["系统设计/架构", "流程/精读", "取舍/方案", "可迁移/经验"]
-    assert result["issues"] == [f"缺基础主题: {topic}" for topic in result["missing_base_sections"]]
+def test_structure_check_accepts_lead_plus_any_subset():
+    result = _check(["项目定位", "02 系统架构与计算机底层", "05 开发工具与工程环境"])
+    assert result["covered_sections"] == ["02 系统架构与计算机底层", "05 开发工具与工程环境"]
+    assert result["unknown_sections"] == [] and result["issues"] == []
+    assert result["heading_counts"] == {"h2": 3, "h3": 0} and result["mermaid_blocks"] == 0
 
 
-def test_analyzer_prompt_uses_natural_style_rules_without_fixed_quotas():
-    assert "不要使用“术语(一句话:...)”这类固定格式" in prompts.ANALYZER_INSTRUCTIONS
-    assert "不设数量指标" in prompts.ANALYZER_INSTRUCTIONS
-    assert "每段不超过 4 句" not in prompts.ANALYZER_INSTRUCTIONS
-    assert "全文不少于 3 张图" not in prompts.ANALYZER_INSTRUCTIONS
-    assert "每个标题须保留对应识别词" in prompts.ANALYZER_INSTRUCTIONS
-    assert "用 `###` 拆出有意义的子节" in prompts.ANALYZER_INSTRUCTIONS
-    assert "多个未解释的名称" in prompts.ANALYZER_INSTRUCTIONS
+def test_structure_check_flags_missing_lead_unknown_and_order():
+    result = _check(["02 系统架构与计算机底层", "自造章节", "01 编程语言与代码品味"])
+    assert "缺主章节: 项目定位" in result["issues"]
+    assert "五板块顺序错误" in result["issues"]
+    assert "自造主章节: 自造章节" in result["issues"]
+    assert _check(["项目定位"])["issues"] == ["五板块均未覆盖"]
+
+
+def test_structure_check_counts_only_h2_and_limits_mermaid():
+    sections = [{"title": "项目定位", "level": 2}, {"title": "01 编程语言与代码品味", "level": 3}]
+    result = runner._structure_check("## 项目定位\n\n### 01 编程语言与代码品味", sections)
+    assert result["covered_sections"] == [] and result["heading_counts"] == {"h2": 1, "h3": 1}
+    many = "```mermaid\n```\n" * 3
+    assert "Mermaid 超过 2 张" in _check(["项目定位", "01 编程语言与代码品味"], many)["issues"]
+
+
+# ---------- 提示词契约 ----------
+
+def test_prompt_declares_five_sections_and_forbids_source():
+    text = prompts.ANALYZER_INSTRUCTIONS
+    for title in runner.FIVE_SECTIONS:
+        assert title in text  # 章节名与结构校验逐字一致
+    assert runner.LEAD_SECTION in text
+    assert "不读源码" in text and "不出现源码文件、目录、行号" in text
+    assert "1200 字以内" in text and "最多 2 张" in text
+    assert "常见替代" in text  # 特色相对竞品
+    assert "web_fetch" in text and "内联软链接" in text  # 术语链接须核实
+    assert "emoji" in text
+    assert not hasattr(prompts, "CLASSIFIER_INSTRUCTIONS")  # 不再有分类提示词
 
 
 @pytest.mark.skipif(
     not (os.environ.get("STARDISSECT_IT_LLM") == "1" and (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("OPENAI_API_KEY"))),
-    reason="LLM 端到端为真实调用:需 STARDISSECT_IT_LLM=1 与密钥(CLAUDE.md:无 mock)",
+    reason="LLM 端到端为真实调用:需 STARDISSECT_IT_LLM=1 与密钥",
 )
 async def test_run_task_end_to_end_with_real_llm(tmp_path):
-    # 真实 LLM 全链路:克隆→分类→深读→落库→检索;需显式开启
-    import asyncio
-
-    from app.db import init_db
-    from app.tasks import queue
-
+    # 真实 LLM 全链路:快照→导读→落库→检索;需显式开启
     db_path = tmp_path / "app.db"
     init_db(db_path)
     conn = connect(db_path)
-    conn.execute(
-        "INSERT INTO repos(id, github_id, full_name, status, default_branch) VALUES (1, 1, 'pallets/click', '已分类')"
-    )
+    conn.execute("INSERT INTO repos(id, github_id, full_name) VALUES (1, 1, 'pallets/click')")
     conn.execute(
         "INSERT INTO settings(key, value) VALUES ('ai_model', ?)",
         (os.environ.get("STARDISSECT_IT_MODEL", "anthropic:claude-haiku-4-5-20251001"),),
     )
-    conn.commit()
-    conn.execute("INSERT INTO tasks(repo_id, kind, status, priority, turn_limit, time_limit_sec) VALUES (1, 'analyze', '排队', 0, 30, 900)")
+    conn.execute("INSERT INTO tasks(repo_id, status, turn_limit, time_limit_sec) VALUES (1, '排队', 30, 900)")
     conn.commit()
     task = conn.execute("SELECT * FROM tasks").fetchone()
     repo = conn.execute("SELECT * FROM repos").fetchone()
-    status, version_id = await runner.run_task(conn, task, repo, clones_dir=tmp_path / "clones")
-    assert status == "ok" and version_id == 1
-    assert conn.execute("SELECT COUNT(*) c FROM report_sections").fetchone()["c"] > 0
-
-
-def test_prepare_clone_failure_carries_git_stderr(tmp_path):
-    # 克隆失败时 fail_reason 携带 git stderr 真因,而非裸退出码
-    import pytest as _pytest
-    from app.agents import runner as _runner
-
-    with _pytest.raises(RuntimeError, match="git clone 失败"):
-        _runner.prepare_clone("o/none", "file:///nonexistent-repo-path", clones_dir=tmp_path / "clones")
+    status, report_id = await runner.run_task(conn, task, repo)
+    assert status == "ok" and report_id == 1
+    assert conn.execute("SELECT COUNT(*) FROM report_sections").fetchone()[0] > 0
