@@ -83,7 +83,11 @@ def test_rebuild_clears_deleted_reports(db, dist_dir):
     site.build_site(db)
 
     assert not (dist_dir / "o__demo").exists()
-    assert "还没有报告" in (dist_dir / "index.html").read_text(encoding="utf-8")
+    home = (dist_dir / "index.html").read_text(encoding="utf-8")
+    assert "还没有报告" in home
+    # 空站只留说明与刷新入口:筛选条、计数、检索框都不出现
+    assert "listing-head is-hidden" in home and 'class="search is-hidden"' in home
+    assert 'data-refresh' in home and "data-listing-count" in home
 
 
 def test_report_page_pager_links_neighbours(db, dist_dir):

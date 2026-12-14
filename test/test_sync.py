@@ -55,20 +55,13 @@ async def test_refresh_merges_stars_and_trending(conn, monkeypatch):
         return ["2026-12-14"]
 
     async def fake_day(date, base=None):
-        return {"items": [{"full_name": "o/trend"}]}
-
-    async def fake_import(conn_, names, token):
-        assert names == ["o/trend"]
-        insert_repo(conn_, 2, "o/trend", None, None, "main")
-        conn_.commit()
-        return ["o/trend"]
+        return {"items": [{"full_name": "o/trend", "language": "Go", "summary": "s"}]}
 
     monkeypatch.setattr(syncer, "fetch_stars", fake_stars)
     monkeypatch.setattr(refresh.trending, "fetch_dates", fake_dates)
     monkeypatch.setattr(refresh.trending, "fetch_day", fake_day)
-    monkeypatch.setattr(refresh.trending, "import_repos", fake_import)
 
-    assert await refresh.refresh(conn, "t") == {"stars": 1, "trending": 1, "queued": 2}
+    assert await refresh.refresh(conn, "t") == {"stars": 1, "trending": 1, "queued": 2, "errors": []}
     assert {r[0] for r in conn.execute("SELECT full_name FROM repos")} == {"o/star", "o/trend"}
 
 
@@ -82,4 +75,33 @@ async def test_refresh_survives_trending_failure(conn, monkeypatch):
     monkeypatch.setattr(syncer, "fetch_stars", fake_stars)
     monkeypatch.setattr(refresh.trending, "fetch_dates", boom)
 
-    assert await refresh.refresh(conn, "t") == {"stars": 1, "trending": 0, "queued": 1}
+    result = await refresh.refresh(conn, "t")
+    assert (result["stars"], result["trending"], result["queued"]) == (1, 0, 1)
+    assert result["errors"] and "Trending" in result["errors"][0]  # 失败原因回传给前端展示
+
+
+async def test_refresh_survives_star_failure(conn, monkeypatch):
+    async def boom(token):
+        raise httpx.ConnectError("连不上")
+
+    async def fake_dates(base=None):
+        return ["2026-12-14"]
+
+    async def fake_day(date, base=None):
+        return {"items": [{"full_name": "o/trend", "language": "Go", "summary": "s"}]}
+
+    monkeypatch.setattr(syncer, "fetch_stars", boom)
+    monkeypatch.setattr(refresh.trending, "fetch_dates", fake_dates)
+    monkeypatch.setattr(refresh.trending, "fetch_day", fake_day)
+
+    result = await refresh.refresh(conn, "t")
+    assert (result["stars"], result["trending"], result["queued"]) == (0, 1, 1)
+    assert result["errors"] and "star" in result["errors"][0]
+
+
+def test_star_sync_backfills_github_id_of_trending_repo(conn):
+    # 榜单导入的仓库没有 github_id;被 star 时补上,之后按 github_id 也能去重
+    refresh.trending.import_repos(conn, [{"full_name": "o/trend", "language": "Go", "summary": "s"}])
+    assert syncer.apply_stars(conn, [_star("o/trend", 42)]) == 0
+    assert conn.execute("SELECT github_id FROM repos WHERE full_name='o/trend'").fetchone()["github_id"] == 42
+    assert syncer.apply_stars(conn, [_star("o/trend", 42)]) == 0

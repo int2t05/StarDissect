@@ -15,7 +15,8 @@ kbd {
 .home-head { max-width: 680px; }
 .home-title { margin-top: 6px; font-size: var(--sd-text-3xl); line-height: 1.15; letter-spacing: -0.02em; }
 .home-sub { margin-top: 10px; font-size: var(--sd-text-lg); color: var(--sd-text-2); }
-.home-stats { margin-top: 14px; font-size: var(--sd-text-sm); color: var(--sd-text-3); }
+.home-tools { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
+.home-stats { font-size: var(--sd-text-sm); color: var(--sd-text-3); }
 .home-stats b { font-weight: 600; color: var(--sd-text); }
 
 .search { position: relative; max-width: 560px; margin-top: 24px; }

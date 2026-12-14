@@ -238,8 +238,12 @@ def _home_page(entries: list[dict]) -> str:
     <p class="kicker">开源原理导读</p>
     <h1 class="home-title">报告</h1>
     <p class="home-sub">每个 star 仓库一份导读:讲清它背后的原理,不讲源码。</p>
-    <p class="home-stats num"><b>{total}</b> 篇报告<span data-unread-stat></span></p>
-    <div class="search" data-search>
+    <div class="home-tools">
+      <p class="home-stats num"><b>{total}</b> 篇报告<span data-unread-stat></span><span data-pipeline-stat></span></p>
+      <button class="btn btn-sm" type="button" data-refresh>刷新列表</button>
+    </div>
+    <p class="refresh-note is-hidden" data-refresh-note></p>
+    <div class="search{"" if entries else " is-hidden"}" data-search>
       <input class="input search-input" type="search" data-search-input placeholder="搜索报告、仓库…" aria-label="全文检索" autocomplete="off">
       <kbd class="search-kbd">/</kbd>
       <div class="search-panel is-hidden" data-search-panel></div>
@@ -247,7 +251,7 @@ def _home_page(entries: list[dict]) -> str:
   </header>
 
   <section class="listing">
-    <header class="listing-head">
+    <header class="listing-head{"" if entries else " is-hidden"}">
       <h2 class="listing-title">全部报告</h2>
       <div class="chips" role="group" aria-label="筛选">
         <button class="chip is-active" type="button" data-state="all">全部</button>
@@ -255,9 +259,7 @@ def _home_page(entries: list[dict]) -> str:
         <button class="chip" type="button" data-state="favorited">收藏</button>
       </div>
       <span class="listing-count num" data-listing-count>{total} 篇</span>
-      <button class="btn btn-sm" type="button" data-refresh>刷新列表</button>
     </header>
-    <p class="refresh-note is-hidden" data-refresh-note></p>
     <div data-listing>{listing}</div>
   </section>
 </main>

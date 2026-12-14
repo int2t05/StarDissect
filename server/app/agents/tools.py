@@ -1,8 +1,7 @@
 # Agent 工具集:仓库元信息与文档(经 GitHub API;只读文档与工程清单,不读源码)+ 只读外部检索
-# 「线索≠证据」纪律的契约见 docs/v1.0/tech.md §4,此处仅简述
+# 所有外部请求都走 app.net.request:网络抖动时退避重试
 import asyncio
 import html
-import logging
 import re
 from dataclasses import dataclass, field
 from urllib.parse import quote
@@ -10,10 +9,8 @@ from urllib.parse import quote
 import httpx
 from pydantic_ai import RunContext
 
-from app import config
+from app import config, net
 from app.agents import websearch
-
-logger = logging.getLogger("stardissect.tools")
 
 # 可读范围:文档后缀 + 常见工程清单文件名 + CI 工作流。源码后缀一律不在其中
 DOC_SUFFIXES = {".md", ".mdx", ".rst", ".txt", ".adoc"}
@@ -118,54 +115,48 @@ def _summarize_tree(entries: list[dict]) -> tuple[list[str], bool]:
 
 
 async def fetch_snapshot(full_name: str, token: str | None) -> RepoSnapshot:
-    """经 GitHub API 拉取分析所需的仓库快照(不克隆)。网络抖动退避重试;
-    仓库不存在/无权限/被限流直接失败,其余错误重试耗尽后上抛,消息以「仓库快照获取失败」开头供队列识别重排。"""
+    """经 GitHub API 拉取分析所需的仓库快照(不克隆)。每个请求各自退避重试(网络抖动);
+    仓库不存在/无权限/被限流直接失败,其余错误统一包成「仓库快照获取失败」供队列识别重排。"""
     base = f"https://api.github.com/repos/{full_name}"
-    last: Exception | None = None
-    for attempt in range(1, config.SNAPSHOT_ATTEMPTS + 1):
-        try:
-            async with _github_client(token) as client:
-                meta = await client.get(base)
-                meta.raise_for_status()
-                meta = meta.json()
-                branch = meta.get("default_branch") or "main"
-                head = await client.get(f"{base}/commits", params={"sha": branch, "per_page": 1})
-                head.raise_for_status()
-                head_sha = head.json()[0]["sha"]
-                readme, languages, tree = await asyncio.gather(
-                    client.get(f"{base}/readme", headers={"Accept": "application/vnd.github.raw"}),
-                    client.get(f"{base}/languages"),
-                    client.get(f"{base}/git/trees/{head_sha}", params={"recursive": "1"}),
-                )
-                for r in (readme, languages, tree):
-                    r.raise_for_status()
-            kept, truncated = _summarize_tree(tree.json().get("tree", []))
-            return RepoSnapshot(
-                full_name=meta.get("full_name") or full_name,
-                description=meta.get("description") or "",
-                homepage=meta.get("homepage") or "",
-                topics=meta.get("topics") or [],
-                license=(meta.get("license") or {}).get("spdx_id") or "",
-                stars=int(meta.get("stargazers_count") or 0),
-                created_at=(meta.get("created_at") or "")[:10],
-                pushed_at=(meta.get("pushed_at") or "")[:10],
-                default_branch=branch,
-                head_sha=head_sha,
-                languages=languages.json(),
-                readme=readme.text[:6000],
-                tree=kept,
-                tree_truncated=truncated or bool(tree.json().get("truncated")),
+    try:
+        async with _github_client(token) as client:
+            meta = await net.request(client, "GET", base)
+            meta.raise_for_status()
+            meta = meta.json()
+            branch = meta.get("default_branch") or "main"
+            head = await net.request(client, "GET", f"{base}/commits", params={"sha": branch, "per_page": 1})
+            head.raise_for_status()
+            head_sha = head.json()[0]["sha"]
+            readme, languages, tree = await asyncio.gather(
+                net.request(client, "GET", f"{base}/readme", headers={"Accept": "application/vnd.github.raw"}),
+                net.request(client, "GET", f"{base}/languages"),
+                net.request(client, "GET", f"{base}/git/trees/{head_sha}", params={"recursive": "1"}),
             )
-        except httpx.HTTPStatusError as e:
-            if e.response.status_code in (403, 404, 422):
-                raise RuntimeError(f"仓库快照获取失败:GitHub 返回 {e.response.status_code}(仓库不存在、无权限或被限流)") from e
-            last = e
-        except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
-            last = e
-        if attempt < config.SNAPSHOT_ATTEMPTS:
-            logger.warning("仓库快照拉取失败(第 %s 次,%ss 后重试):%s", attempt, config.SNAPSHOT_BACKOFF_SEC, last)
-            await asyncio.sleep(config.SNAPSHOT_BACKOFF_SEC)
-    raise RuntimeError(f"仓库快照获取失败:{type(last).__name__}: {last}") from last
+            for r in (readme, languages, tree):
+                r.raise_for_status()
+        kept, truncated = _summarize_tree(tree.json().get("tree", []))
+        return RepoSnapshot(
+            full_name=meta.get("full_name") or full_name,
+            description=meta.get("description") or "",
+            homepage=meta.get("homepage") or "",
+            topics=meta.get("topics") or [],
+            license=(meta.get("license") or {}).get("spdx_id") or "",
+            stars=int(meta.get("stargazers_count") or 0),
+            created_at=(meta.get("created_at") or "")[:10],
+            pushed_at=(meta.get("pushed_at") or "")[:10],
+            default_branch=branch,
+            head_sha=head_sha,
+            languages=languages.json(),
+            readme=readme.text[:6000],
+            tree=kept,
+            tree_truncated=truncated or bool(tree.json().get("truncated")),
+        )
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code in (403, 404, 422):
+            raise RuntimeError(f"仓库快照获取失败:GitHub 返回 {e.response.status_code}(仓库不存在、无权限或被限流)") from e
+        raise RuntimeError(f"仓库快照获取失败:{type(e).__name__}: {e}") from e
+    except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
+        raise RuntimeError(f"仓库快照获取失败:{type(e).__name__}: {e}") from e
 
 
 def overview_text(s: RepoSnapshot) -> str:
@@ -226,7 +217,7 @@ async def read_doc(ctx: RunContext[AgentDeps], path: str) -> str:
     url = f"https://api.github.com/repos/{s.full_name}/contents/{quote(path, safe='/')}"
     try:
         async with _github_client(ctx.deps.github_token) as client:
-            r = await client.get(url, params={"ref": s.head_sha}, headers={"Accept": "application/vnd.github.raw"})
+            r = await net.request(client, "GET", url, params={"ref": s.head_sha}, headers={"Accept": "application/vnd.github.raw"})
             if r.status_code == 404:
                 return f"文件不存在: {path}"
             r.raise_for_status()
@@ -242,16 +233,16 @@ async def fetch_github(ctx: RunContext[AgentDeps], kind: str, number: int = 0) -
     try:
         async with _github_client(ctx.deps.github_token) as client:
             if kind == "issue":
-                r = await client.get(f"{base}/issues/{number}")
+                r = await net.request(client, "GET", f"{base}/issues/{number}")
                 r.raise_for_status()
                 d = r.json()
                 return f"#{d['number']} {d['title']}\n{d.get('body') or ''}"[: config.MAX_WEB_CHARS]
             if kind == "issues_list":
-                r = await client.get(f"{base}/issues", params={"per_page": 10, "state": "all"})
+                r = await net.request(client, "GET", f"{base}/issues", params={"per_page": 10, "state": "all"})
                 r.raise_for_status()
                 return "\n".join(f"#{d['number']} [{d['state']}] {d['title']}" for d in r.json())
             if kind == "releases":
-                r = await client.get(f"{base}/releases", params={"per_page": 5})
+                r = await net.request(client, "GET", f"{base}/releases", params={"per_page": 5})
                 r.raise_for_status()
                 return "\n".join(f"{d.get('tag_name')} ({d.get('published_at', '')[:10]}): {d.get('name') or ''}" for d in r.json())
     except httpx.HTTPError as e:
@@ -287,7 +278,7 @@ async def web_fetch(ctx: RunContext[AgentDeps], url: str) -> str:
         return f"不是 http(s) 链接: {url}"
     try:
         async with _web_client() as client:
-            r = await client.get(url)
+            r = await net.request(client, "GET", url)
             r.raise_for_status()
             title = _TITLE.search(r.text)
             head = f"标题: {html.unescape(title.group(1)).strip()}\n" if title else ""

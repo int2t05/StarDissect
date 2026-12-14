@@ -24,17 +24,25 @@ def enqueue_missing(conn: sqlite3.Connection) -> int:
 
 
 async def refresh(conn: sqlite3.Connection, token: str) -> dict:
-    """一轮刷新:同步 star → 读取 Trending 最新一期 → 补排缺报告的仓库。返回计数。"""
-    stars = syncer.apply_stars(conn, await syncer.fetch_stars(token))
+    """一轮刷新:同步 star → 读取 Trending 最新一期 → 补排缺报告的仓库。
+    两个来源各自独立:一边失败不影响另一边,失败原因记在 errors 里返回。"""
+    errors: list[str] = []
+    stars = 0
+    try:
+        stars = syncer.apply_stars(conn, await syncer.fetch_stars(token))
+    except Exception as e:  # noqa: BLE001 —— 来源失败不阻断另一来源
+        logger.exception("star 同步失败")
+        errors.append(f"star 同步失败({type(e).__name__})")
     added: list[str] = []
     try:
         dates = await trending.fetch_dates()
         if dates:
             day = await trending.fetch_day(dates[0])
-            added = await trending.import_repos(conn, [i["full_name"] for i in day["items"]], token)
-    except Exception:  # noqa: BLE001 —— 榜单读不到不影响 star 同步与补排
-        logger.exception("Trending 榜单读取失败,本轮跳过")
+            added = trending.import_repos(conn, day["items"])
+    except Exception as e:  # noqa: BLE001
+        logger.exception("Trending 榜单读取失败")
+        errors.append(f"Trending 读取失败({type(e).__name__})")
     queued = enqueue_missing(conn)
-    counts = {"stars": stars, "trending": len(added), "queued": queued}
-    logger.info("列表刷新:star 新增 %s,榜单新增 %s,排队 %s", stars, len(added), queued)
+    counts = {"stars": stars, "trending": len(added), "queued": queued, "errors": errors}
+    logger.info("列表刷新:star 新增 %s,榜单新增 %s,排队 %s,失败 %s", stars, len(added), queued, errors or "无")
     return counts

@@ -134,7 +134,24 @@
       })
       .catch(() => { /* 降级:沿用构建时的已读标记 */ });
 
-    /* ---- 刷新列表:后端同步 star 与 Trending,补排缺报告的仓库 ---- */
+    /* ---- 流水线进度:有任务在排队/生成时显示数量,有新报告时刷新页面 ---- */
+    const total = rows.length;
+    const pollStatus = async () => {
+      let s;
+      try { s = await json('/api/status'); } catch { return; }
+      const el = $('[data-pipeline-stat]');
+      if (el) {
+        const parts = [];
+        if (s.queued) parts.push(`${s.queued} 个仓库排队`);
+        if (s.running) parts.push(`${s.running} 份生成中`);
+        el.textContent = parts.length ? ` · ${parts.join(',')}` : '';
+      }
+      if (s.reports > total) { location.reload(); return; }
+      if (s.queued + s.running > 0) setTimeout(pollStatus, 5000);
+    };
+    pollStatus();
+
+    /* ---- 刷新列表:后端同步 star 与 Trending,补排缺报告的仓库;轮询到结束后给出结果 ---- */
     const refreshBtn = $('[data-refresh]');
     const note = $('[data-refresh-note]');
     const say = (text) => {
@@ -142,16 +159,30 @@
       note.textContent = text;
       note.classList.remove('is-hidden');
     };
+    const waitRefresh = async () => {
+      for (let i = 0; i < 90; i++) {  // 最多等 3 分钟
+        await new Promise((r) => setTimeout(r, 2000));
+        let state;
+        try { state = await json('/api/refresh'); } catch { continue; }
+        if (state.running) continue;
+        const last = state.last || {};
+        if (last.errors && last.errors.length) say(`刷新没完成:${last.errors.join('、')}。稍后再试。`);
+        else say(`已刷新:star 新增 ${last.stars ?? 0},榜单新增 ${last.trending ?? 0},${last.queued ?? 0} 个仓库排队生成。`);
+        refreshBtn.disabled = false;
+        pollStatus();  // 刷新后才有排队任务,进度从这里开始跟
+        return;
+      }
+      say('刷新还在进行,稍后刷新页面看看。');
+      refreshBtn.disabled = false;
+    };
     refreshBtn?.addEventListener('click', async () => {
       refreshBtn.disabled = true;
       try {
-        const res = await json('/api/refresh', { method: 'POST' });
-        say(res.merged
-          ? '正在刷新中,新报告生成后出现在列表里。'
-          : '已开始刷新:同步 star 与 Trending,缺报告的仓库会自动排队分析。');
+        await json('/api/refresh', { method: 'POST' });
+        say('正在刷新:同步 star 与 Trending…');
+        waitRefresh();
       } catch {
         say('刷新没有启动,请检查 GITHUB_TOKEN 配置。');
-      } finally {
         refreshBtn.disabled = false;
       }
     });

@@ -40,11 +40,13 @@ async def _run_refresh(token: str):
     from app import refresh
 
     conn = connect(config.db_path())
+    result = {"stars": 0, "trending": 0, "queued": 0, "errors": ["刷新失败"]}
     try:
-        await refresh.refresh(conn, token)
-    except Exception:  # noqa: BLE001 —— 失败记日志,标记复位,下次刷新再试
+        result = await refresh.refresh(conn, token)
+    except Exception:  # noqa: BLE001 —— 失败记日志,结果里带上原因,标记复位
         logger.exception("刷新列表失败")
     finally:
+        _set_flag(conn, "refresh_last", json.dumps(result, ensure_ascii=False))
         _set_flag(conn, "refreshing", "0")
         conn.close()
 
@@ -62,7 +64,29 @@ async def start_refresh(bg: BackgroundTasks, conn=Depends(get_conn)):
     return {"started": True, "merged": False}
 
 
+@router.get("/refresh")
+async def refresh_status(conn=Depends(get_conn)):
+    """刷新进度:running 是否进行中;last 是上一轮的结果,前端轮询到结束后展示。"""
+    last = _flag(conn, "refresh_last")
+    return {"running": _flag(conn, "refreshing") == "1", "last": json.loads(last) if last else None}
+
+
 # ---------- 报告条目 ----------
+
+@router.get("/status")
+async def status(conn=Depends(get_conn)):
+    """流水线概况:报告数、列表仓库数、排队与进行中的任务数。首页据此显示进度,有新报告时刷新页面。"""
+
+    def count(sql: str) -> int:
+        return conn.execute(sql).fetchone()[0]
+
+    return {
+        "reports": count("SELECT COUNT(*) FROM report_versions"),
+        "repos": count("SELECT COUNT(*) FROM repos"),
+        "queued": count("SELECT COUNT(*) FROM tasks WHERE status='排队'"),
+        "running": count("SELECT COUNT(*) FROM tasks WHERE status='进行'"),
+    }
+
 
 @router.get("/entries")
 async def entries(conn=Depends(get_conn)):

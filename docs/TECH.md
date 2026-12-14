@@ -43,9 +43,10 @@ server/app/
   main.py            应用装配:路由、报告站挂载、定时刷新、队列循环
   config.py          路径与运行参数;.env 加载
   db.py              schema、去重入列、删除路径、存量库兼容
+  net.py             外部请求的统一重试(传输层错误退避重试)
   refresh.py         刷新列表:star ∪ Trending → 补排缺报告的仓库
   sync/syncer.py     star 全量拉取与入列
-  sync/trending.py   auto-trend 抓取、解析、入列
+  sync/trending.py   auto-trend 抓取、解析、入列(不查 GitHub API)
   tasks/queue.py     任务队列(失败自动重排)
   agents/            prompts.py 提示词 · tools.py 仓库快照与工具 · runner.py 执行与落库 · websearch.py 检索降级链
   render/            pipeline.py Markdown→HTML/依据块/章节锚点 · validator.py 中文排版校验
@@ -76,7 +77,7 @@ docs/                PRD · TECH · UIUX · TODO
 
 取材只到文档与工程清单为止:GitHub API 取仓库快照(元信息、README、目录摘要、可读文档清单),不克隆、不读源码。
 
-工具:`repo_overview` / `list_tree` / `read_doc` / `fetch_github` / `web_search` / `deep_research` / `web_fetch`。
+工具:`repo_overview` / `list_tree` / `read_doc` / `fetch_github` / `web_search` / `deep_research` / `web_fetch`。所有外部请求都经 `app.net.request`:传输层错误(连接被重置、超时)退避重试。
 
 报告结构、依据块语法在 `agents/prompts.py`、`agents/runner.py`(结构校验)、`render/pipeline.py`(渲染)三处是同一契约,改动要三处同改。
 
@@ -85,6 +86,8 @@ docs/                PRD · TECH · UIUX · TODO
 | 方法 | 路径 | 说明 |
 | ---- | ---- | ---- |
 | POST | `/api/refresh` | 刷新列表(后台执行,进行中合并) |
+| GET | `/api/refresh` | 刷新进度与上一轮结果 |
+| GET | `/api/status` | 流水线概况(报告数、排队数、生成中) |
 | GET | `/api/entries` | 报告条目(已读、收藏) |
 | GET / PATCH | `/api/reports/{id}/state` | 已读、收藏 |
 | GET / PUT | `/api/reports/{id}/progress` | 阅读进度 |

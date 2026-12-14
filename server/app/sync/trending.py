@@ -9,7 +9,7 @@ from html.parser import HTMLParser
 
 import httpx
 
-from app import config
+from app import config, net
 from app.db import insert_repo
 
 logger = logging.getLogger("stardissect.trending")
@@ -225,7 +225,7 @@ async def fetch_dates(base: str | None = None) -> list[str]:
     """日报日期列表(最新在前)。"""
     base = (base or config.TRENDING_SITE).rstrip("/")
     async with _http() as client:
-        r = await client.get(f"{base}/feed.xml")
+        r = await net.request(client, "GET", f"{base}/feed.xml")
         r.raise_for_status()
     return parse_feed_dates(r.text)
 
@@ -240,7 +240,7 @@ async def fetch_day(date: str, base: str | None = None) -> dict:
     if cached and time.time() - cached[0] < config.TRENDING_CACHE_TTL_SEC:
         return cached[1]
     async with _http() as client:
-        r = await client.get(f"{base}/daily/{date}.html")
+        r = await net.request(client, "GET", f"{base}/daily/{date}.html")
         if r.status_code == 404:
             raise LookupError(f"没有 {date} 的榜单")
         r.raise_for_status()
@@ -251,43 +251,18 @@ async def fetch_day(date: str, base: str | None = None) -> dict:
     return parsed
 
 
-def _github_client(token: str | None) -> httpx.AsyncClient:
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "StarDissect/1.0"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    return httpx.AsyncClient(headers=headers, timeout=30, follow_redirects=True)
-
-
-async def import_repos(conn: sqlite3.Connection, full_names: list[str], token: str | None) -> list[str]:
+def import_repos(conn: sqlite3.Connection, items: list[dict]) -> list[str]:
     """把榜单里的仓库加入列表(已存在则跳过);返回新增的仓库名。
-    GitHub 上不存在的、被限流的、网络出错的都记日志跳过,不中断其余。"""
-    names: list[str] = []
-    for raw in full_names:
-        name = (raw or "").strip()
-        if _valid_repo_name(name) and name.lower() not in [n.lower() for n in names]:
-            names.append(name)
-    if not names:
-        raise ValueError("没有可导入的仓库名")
-    if len(names) > config.TRENDING_IMPORT_MAX:
-        raise ValueError(f"单次最多导入 {config.TRENDING_IMPORT_MAX} 个仓库")
+    不查 GitHub API:榜单页已经给了仓库名、语言与摘要,github_id 等该仓库被 star 时再补。
+    一次刷新对 GitHub 只剩 star 列表这一个请求,少受网络波动影响。"""
     added: list[str] = []
-    async with _github_client(token) as client:
-        for name in names:
-            if conn.execute("SELECT 1 FROM repos WHERE full_name=? COLLATE NOCASE", (name,)).fetchone():
-                continue  # 已在列表里:不浪费 API 调用
-            try:
-                r = await client.get(f"https://api.github.com/repos/{name}")
-            except httpx.HTTPError as e:
-                logger.warning("榜单仓库 %s 拉取失败:%s", name, type(e).__name__)
-                continue
-            if r.status_code >= 400:
-                logger.warning("榜单仓库 %s 拉取失败:HTTP %s", name, r.status_code)
-                continue
-            d = r.json()
-            repo_id = insert_repo(conn, d["id"], d["full_name"], d.get("description"),
-                                  d.get("language"), d.get("default_branch"))
-            if repo_id is not None:
-                added.append(d["full_name"])
+    for item in items:
+        name = (item.get("full_name") or "").strip()
+        if not _valid_repo_name(name):
+            continue
+        repo_id = insert_repo(conn, None, name, item.get("summary") or None, item.get("language") or None, None)
+        if repo_id is not None:
+            added.append(name)
     conn.commit()
     logger.info("榜单导入:新增 %s", len(added))
     return added

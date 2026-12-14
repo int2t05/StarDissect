@@ -6,7 +6,7 @@ import os
 import httpx
 import pytest
 
-from app import config
+from app import net
 from app.agents import prompts, runner, tools
 from app.agents.runner import ReportDraft, Section
 from app.db import connect, init_db
@@ -106,7 +106,7 @@ async def test_fetch_snapshot_missing_repo_fails_without_retry(monkeypatch):
         calls.append(request.url.path)
         return httpx.Response(404)
 
-    monkeypatch.setattr(config, "SNAPSHOT_BACKOFF_SEC", 0)
+    monkeypatch.setattr(net, "BACKOFF_SEC", 0)
     monkeypatch.setattr(tools, "_github_client", lambda token: _mock_client(handler))
     with pytest.raises(RuntimeError, match="仓库快照获取失败"):
         await tools.fetch_snapshot("o/none", "t")
@@ -123,11 +123,26 @@ async def test_fetch_snapshot_retries_transport_error(monkeypatch):
             raise httpx.ConnectError("抖动", request=request)
         return _snapshot_handler(calls)(request)
 
-    monkeypatch.setattr(config, "SNAPSHOT_BACKOFF_SEC", 0)
+    monkeypatch.setattr(net, "BACKOFF_SEC", 0)
     monkeypatch.setattr(tools, "_github_client", lambda token: _mock_client(handler))
     s = await tools.fetch_snapshot("o/r", "t")
     assert s.full_name == "o/r"
-    assert len(calls) == 5  # 第一次抖动,重试后补齐五个请求
+    assert len(calls) == 5  # 第一个请求抖动一次后重试成功,其余四个请求一次通过
+
+
+async def test_fetch_snapshot_gives_up_after_retries(monkeypatch):
+    # 传输层一直失败:重试用尽后上抛,消息以「仓库快照获取失败」开头,队列据此自动重排
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        raise httpx.ConnectError("连不上", request=request)
+
+    monkeypatch.setattr(net, "BACKOFF_SEC", 0)
+    monkeypatch.setattr(tools, "_github_client", lambda token: _mock_client(handler))
+    with pytest.raises(RuntimeError, match="仓库快照获取失败"):
+        await tools.fetch_snapshot("o/r", "t")
+    assert len(calls) == net.ATTEMPTS
 
 
 async def test_read_doc_allows_docs_and_rejects_source(deps, monkeypatch):

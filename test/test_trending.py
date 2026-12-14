@@ -146,32 +146,19 @@ async def test_fetch_dates_and_day_with_cache(monkeypatch):
         await trending.fetch_day("2026/12/14", "https://example.test")
 
 
-async def test_import_repos_adds_new_and_skips_existing(conn, monkeypatch):
+def test_import_repos_adds_from_items_without_github_api(conn):
+    # 榜单导入不查 GitHub API:仓库名、语言、摘要直接来自榜单页;github_id 留空,等被 star 时再补
     conn.execute("INSERT INTO repos(id, github_id, full_name) VALUES (1, 9, 'o/c')")
     conn.commit()
-    seen = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request.url.path)
-        if request.url.path == "/repos/o/a":
-            return httpx.Response(200, json={"id": 5, "full_name": "o/a", "description": "d", "language": "Rust", "default_branch": "main"})
-        if request.url.path == "/repos/o/b":
-            return httpx.Response(404)
-        return httpx.Response(403)
-
-    monkeypatch.setattr(trending, "_github_client", lambda token: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
-    added = await trending.import_repos(conn, ["o/a", "o/a", "O/C", "o/b", "o/limit", "不是仓库"], "t")
-
+    items = [
+        {"full_name": "o/a", "language": "Rust", "summary": "摘要 A"},
+        {"full_name": "O/C", "language": "Go", "summary": "已在库"},
+        {"full_name": "o/a", "language": "Rust", "summary": "重复"},
+        {"full_name": "../etc", "language": "", "summary": ""},
+        {"full_name": "", "language": "", "summary": ""},
+    ]
+    added = trending.import_repos(conn, items)
     assert added == ["o/a"]
-    # 已在库的不浪费 API 调用;无效名不请求;不存在与被限流的跳过
-    assert seen == ["/repos/o/a", "/repos/o/b", "/repos/o/limit"]
-    row = conn.execute("SELECT github_id, language FROM repos WHERE full_name='o/a'").fetchone()
-    assert (row["github_id"], row["language"]) == (5, "Rust")
+    row = conn.execute("SELECT github_id, language, description FROM repos WHERE full_name='o/a'").fetchone()
+    assert (row["github_id"], row["language"], row["description"]) == (None, "Rust", "摘要 A")
     assert conn.execute("SELECT COUNT(*) FROM repos").fetchone()[0] == 2
-
-
-async def test_import_repos_rejects_empty_and_oversized(conn):
-    with pytest.raises(ValueError, match="没有可导入"):
-        await trending.import_repos(conn, ["不是仓库", "../etc"], None)
-    with pytest.raises(ValueError, match="单次最多"):
-        await trending.import_repos(conn, [f"o/r{i}" for i in range(trending.config.TRENDING_IMPORT_MAX + 1)], None)

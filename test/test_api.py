@@ -42,15 +42,29 @@ async def test_refresh_requires_token_and_runs_in_background(client, monkeypatch
 
     async def fake_refresh(conn_, token):
         calls.append(token)
-        return {"stars": 1, "trending": 0, "queued": 1}
+        return {"stars": 1, "trending": 0, "queued": 1, "errors": []}
 
     monkeypatch.setattr(refresh, "refresh", fake_refresh)
     assert (await c.post("/api/refresh")).json() == {"started": True, "merged": False}
     assert calls == ["t"]  # 后台任务已执行(ASGI 测试里随响应一起跑完,结束后标记已复位)
+    assert (await c.get("/api/refresh")).json() == {
+        "running": False, "last": {"stars": 1, "trending": 0, "queued": 1, "errors": []},
+    }
     conn.execute("UPDATE settings SET value='1' WHERE key='refreshing'")
     conn.commit()
     assert (await c.post("/api/refresh")).json() == {"started": True, "merged": True}  # 进行中重复触发合并
     assert calls == ["t"]
+
+
+async def test_status_counts_pipeline(client):
+    c, conn = client
+    assert (await c.get("/api/status")).json() == {"reports": 0, "repos": 0, "queued": 0, "running": 0}
+    report_id = await _seed_report(conn)
+    conn.execute("INSERT INTO repos(id, github_id, full_name) VALUES (2, 22, 'o/pending')")
+    conn.execute("INSERT INTO tasks(repo_id, status, turn_limit, time_limit_sec) VALUES (2, '排队', 80, 1800)")
+    conn.commit()
+    assert (await c.get("/api/status")).json() == {"reports": 1, "repos": 2, "queued": 1, "running": 0}
+    assert report_id
 
 
 async def test_entries_and_state(client):

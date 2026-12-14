@@ -30,8 +30,6 @@ QUEUE_RETRY_ON_ERROR = 5.0      # 循环异常后的重试间隔
 REFRESH_CRON = {"hour": "*/8", "minute": 17}
 
 # 仓库快照(README/文档/工程清单,经 GitHub API 取;不克隆源码)
-SNAPSHOT_ATTEMPTS = 4           # 快照拉取的网络抖动重试次数
-SNAPSHOT_BACKOFF_SEC = 5        # 重试退避间隔
 MAX_TREE_ENTRIES = 400          # 目录树摘要最多保留的条目数
 MAX_DOC_CHARS = 10000           # 单个文档/清单文件返回的字符上限
 MAX_WEB_CHARS = 8000            # 单个网页返回的字符上限
@@ -42,7 +40,6 @@ SEARCH_MAX_LIMIT = 50
 # Trending 榜单来源(auto-trend 静态站;测试可整体替换)
 TRENDING_SITE = os.environ.get("STARDISSECT_TRENDING_URL", "https://int2t05.github.io/auto-trend")
 TRENDING_CACHE_TTL_SEC = 600    # 已抓取日报的内存缓存时长
-TRENDING_IMPORT_MAX = 50        # 单次导入的仓库数上限
 
 # 中文排版校验白名单(产品名官方拼写所在行豁免中英/数字间距规则)
 TYPOGRAPHY_WHITELIST = {"GitHub", "GitLab", "TypeScript"}
