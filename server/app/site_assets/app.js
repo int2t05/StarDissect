@@ -428,5 +428,45 @@
         })
         .catch(() => {});
     }
+
+    /* ---- 右侧大纲卡片拖拽拉升宽度（双击恢复默认） ---- */
+    const rail = $('.rail');
+    if (rail) {
+      const RAIL_KEY = 'sd-rail-right';
+      try {
+        const saved = Number(localStorage.getItem(RAIL_KEY) || '');
+        if (saved >= 150 && saved <= 380) root.style.setProperty('--sd-rail-right', `${saved}px`);
+      } catch { /* ignore */ }
+      const handle = document.createElement('div');
+      handle.className = 'rail-resizer';
+      handle.title = '拖动调整大纲宽度（双击恢复默认）';
+      rail.appendChild(handle);
+      handle.addEventListener('dblclick', () => {
+        root.style.setProperty('--sd-rail-right', '196px');
+        try { localStorage.setItem(RAIL_KEY, '196'); } catch { /* ignore */ }
+      });
+      handle.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const startX = e.clientX;
+        const startW = rail.getBoundingClientRect().width;
+        handle.classList.add('is-resizing');
+        document.body.classList.add('is-resizing-rail');
+        const onMove = (ev) => {
+          const next = Math.round(Math.min(380, Math.max(150, startW + (startX - ev.clientX))));
+          root.style.setProperty('--sd-rail-right', `${next}px`);
+        };
+        const onUp = () => {
+          handle.classList.remove('is-resizing');
+          document.body.classList.remove('is-resizing-rail');
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          const current = Math.round(rail.getBoundingClientRect().width);
+          try { localStorage.setItem(RAIL_KEY, String(current)); } catch { /* ignore */ }
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+      });
+    }
   }
 })();
