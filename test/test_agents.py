@@ -227,9 +227,10 @@ def test_persist_report_writes_report_sections_and_index(db):
     assert row["repo_id"] == 1 and row["markdown"].startswith("## 项目定位")
     meta = json.loads(row["meta_json"])
     assert meta["tagline"] == "一句话定位" and meta["commit_anchor"] == "a" * 40
-    # 结构校验:定位 + 01 板块命中;「可迁移经验」是旧报告的章节名,记为自造
+    # 结构校验:定位 + 主题章节命中,允许自然章节名
     assert meta["structure_check"]["covered_sections"] == ["01 编程语言与代码品味"]
-    assert meta["structure_check"]["unknown_sections"] == ["可迁移经验"]
+    assert meta["structure_check"]["topic_sections"] == ["01 编程语言与代码品味", "可迁移经验"]
+    assert meta["structure_check"]["issues"] == []
     # 章节与检索:报告域可按章节命中
     assert db.execute("SELECT COUNT(*) FROM report_sections WHERE report_version_id=?", (report_id,)).fetchone()[0] == 4
     hits = [h for h in indexer.search(db, "定位") if h["kind"] == "report"]
@@ -291,12 +292,11 @@ def test_structure_check_accepts_lead_plus_any_subset():
     assert result["heading_counts"] == {"h2": 3, "h3": 0} and result["mermaid_blocks"] == 0
 
 
-def test_structure_check_flags_missing_lead_unknown_and_order():
-    result = _check(["02 系统架构与计算机底层", "自造章节", "01 编程语言与代码品味"])
+def test_structure_check_flags_missing_lead_and_empty_topics():
+    result = _check(["编译期类型对齐", "可迁移经验"])
     assert "缺主章节: 项目定位" in result["issues"]
-    assert "五板块顺序错误" in result["issues"]
-    assert "自造主章节: 自造章节" in result["issues"]
-    assert _check(["项目定位"])["issues"] == ["五板块均未覆盖"]
+    assert result["unknown_sections"] == []
+    assert _check(["项目定位"])["issues"] == ["缺少主题章节"]
 
 
 def test_structure_check_counts_only_h2_and_limits_mermaid():
@@ -309,17 +309,14 @@ def test_structure_check_counts_only_h2_and_limits_mermaid():
 
 # ---------- 提示词契约 ----------
 
-def test_prompt_declares_five_sections_and_forbids_source():
+def test_prompt_declares_style_rules_and_forbids_source():
     text = prompts.ANALYZER_INSTRUCTIONS
-    for title in runner.FIVE_SECTIONS:
-        assert title in text  # 章节名与结构校验逐字一致
     assert runner.LEAD_SECTION in text
-    assert "不读源码" in text and "不出现源码文件、目录、行号" in text
-    assert "不写证据块" in text and "标识符[\"标签\"]" in text  # 不出依据块;Mermaid 节点写法给正例
-    assert "1200 字以内" in text and "最多 2 张" in text
-    assert "常见替代" in text  # 特色相对竞品
-    assert "web_fetch" in text and "内联软链接" in text  # 术语链接须核实
-    assert "emoji" in text
+    assert "不读源码" in text and "不贴源码片段" in text
+    assert "不写证据块" in text and '标识符["标签"]' in text
+    assert "1600 字以内" in text and "最多 2 张" in text
+    assert "web_fetch" in text and "内联软链接" in text
+    assert "emoji" in text and "老手分享经验" in text
     assert not hasattr(prompts, "CLASSIFIER_INSTRUCTIONS")  # 不再有分类提示词
 
 

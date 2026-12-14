@@ -18,7 +18,8 @@ def tokenize(text: str) -> str:
 
 def _match_expr(query: str) -> str:
     words = [w for w in tokenize(query).split() if _WORD.search(w)]
-    return " AND ".join('"%s"' % w.replace('"', '""') for w in words)
+    # 前缀匹配:输入词前缀(如 ein / cloud / 一致)也能实时命中,避免必须敲全词才出结果
+    return " AND ".join('"%s"*' % w.replace('"', '""') for w in words)
 
 
 def index_section(conn, section_id: int, title: str, text_content: str) -> None:
@@ -53,10 +54,11 @@ def search(conn, query: str, limit: int = 20) -> list[dict]:
         WHERE report_fts MATCH ? LIMIT ?"""
     repo_sql = """
         SELECT 'repo' AS kind, r.id AS repo_id, r.full_name,
-               NULL AS version_id, NULL AS seq, NULL AS title,
+               rv.id AS version_id, NULL AS seq, NULL AS title,
                snippet(repo_fts, 1, '<mark>', '</mark>', '…', 16) AS snippet
         FROM repo_fts
         JOIN repos r ON r.id = repo_fts.rowid
+        LEFT JOIN (SELECT repo_id, MAX(id) AS id FROM report_versions GROUP BY repo_id) rv ON rv.repo_id = r.id
         WHERE repo_fts MATCH ? LIMIT ?"""
     hits: list[dict] = []
     for sql in (report_sql, repo_sql):

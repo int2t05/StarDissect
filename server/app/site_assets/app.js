@@ -201,9 +201,12 @@
     let hitActive = -1;
     let timer = null;
     const hitUrl = (h) => {
-      if (h.kind === 'repo') return '/reports/';
-      const base = `/reports/${h.full_name.replace('/', '__')}/${h.version_id}/`;
-      return h.seq !== null && h.seq !== undefined ? `${base}#sec-${h.seq}` : base;
+      if (h.version_id) {
+        const base = `/reports/${h.full_name.replace('/', '__')}/${h.version_id}/`;
+        return h.seq !== null && h.seq !== undefined ? `${base}#sec-${h.seq}` : base;
+      }
+      const matched = rows.find((r) => r.dataset.name === h.full_name);
+      return matched ? ($('a', matched)?.getAttribute('href') || '/reports/') : '/reports/';
     };
     const paintHitActive = () => {
       $$('.hit', panel).forEach((b) => b.classList.toggle('is-active', Number(b.dataset.index) === hitActive));
@@ -267,8 +270,13 @@
       if (e.isComposing) return;  // 输入法组词的回车不算跳转
       if (e.key === 'ArrowDown' && hits.length) { e.preventDefault(); hitActive = (hitActive + 1) % hits.length; paintHitActive(); }
       else if (e.key === 'ArrowUp' && hits.length) { e.preventDefault(); hitActive = (hitActive - 1 + hits.length) % hits.length; paintHitActive(); }
-      else if (e.key === 'Enter' && hitActive >= 0) { e.preventDefault(); location.assign(hitUrl(hits[hitActive])); }
+      else if (e.key === 'Enter' && hits.length) { e.preventDefault(); location.assign(hitUrl(hits[hitActive >= 0 ? hitActive : 0])); }
       else if (e.key === 'Escape') { input.value = ''; hits = []; panel?.classList.add('is-hidden'); input.blur(); }
+    });
+    document.addEventListener('click', (e) => {
+      if (panel && !panel.classList.contains('is-hidden') && !e.target.closest?.('[data-search]')) {
+        panel.classList.add('is-hidden');
+      }
     });
 
     /* ---- 键盘:j/k 移动,o/Enter 打开,m 已读,f 收藏,/ 搜索,? 帮助 ---- */

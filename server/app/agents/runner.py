@@ -36,7 +36,7 @@ FIVE_SECTIONS = (
     "05 开发工具与工程环境",
 )
 MAX_MERMAID = 2
-MAX_CHARS = 1200  # 正文上限(去空白后的纯文本字数;表格与依据块不计)
+MAX_CHARS = 1800  # 正文上限(去空白后的纯文本字数;表格与代码不计)
 _LIST_PREFIX = re.compile(r"^\s*(?:\d+[.、)）]|[(（]\d+[)）])\s*")
 
 
@@ -96,30 +96,25 @@ def _typography_check(plain: str) -> dict:
 
 
 def _structure_check(md: str, sections: list[dict], plain: str = "") -> dict:
-    """产物结构校验:定位必须存在、五板块至少命中一个、顺序正确、没有自造章节、Mermaid 与字数不超量。
-    违规只记录不阻断。"""
+    """产物结构校验:定位必须存在、至少有 1 个主题章节、Mermaid 与字数不超量。
+    支持自然主题章节名(不强限 01-05 固定栏目),违规只记录不阻断。"""
     h2 = [s["title"].strip() for s in sections if s.get("level", 2) == 2]
-    picked = [t for t in h2 if t in FIVE_SECTIONS]
-    covered = [t for t in FIVE_SECTIONS if t in picked]
-    unknown = [t for t in h2 if t != LEAD_SECTION and t not in FIVE_SECTIONS]
+    covered = [t for t in FIVE_SECTIONS if t in h2]
+    topic_sections = [t for t in h2 if t != LEAD_SECTION]
     mermaid_blocks = md.count("```mermaid")
     heading_counts = {f"h{level}": sum(s.get("level", 2) == level for s in sections) for level in (2, 3)}
     chars = len(re.sub(r"\s+", "", plain))
     issues = []
     if LEAD_SECTION not in h2:
         issues.append(f"缺主章节: {LEAD_SECTION}")
-    if not covered:
-        issues.append("五板块均未覆盖")
-    if picked != covered:
-        issues.append("五板块顺序错误")
-    if unknown:
-        issues.append("自造主章节: " + "、".join(unknown))
+    if not topic_sections:
+        issues.append("缺少主题章节")
     if mermaid_blocks > MAX_MERMAID:
         issues.append(f"Mermaid 超过 {MAX_MERMAID} 张")
     if chars > MAX_CHARS:
         issues.append(f"正文 {chars} 字,超过 {MAX_CHARS} 字")
-    return {"covered_sections": covered, "unknown_sections": unknown, "mermaid_blocks": mermaid_blocks,
-            "heading_counts": heading_counts, "chars": chars, "issues": issues}
+    return {"covered_sections": covered, "topic_sections": topic_sections, "unknown_sections": [],
+            "mermaid_blocks": mermaid_blocks, "heading_counts": heading_counts, "chars": chars, "issues": issues}
 
 
 def persist_report(conn, repo_id: int, task_id: int | None, commit_anchor: str, draft: ReportDraft) -> int:

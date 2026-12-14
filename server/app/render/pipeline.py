@@ -12,6 +12,9 @@ _EVIDENCE_LINE = re.compile(r"^\s*>\s*\[(author|external|infer|unknown|source)\]
 _ARROW = re.compile(r"(-->|-\.->|==>)")
 _EDGE_LABEL = re.compile(r"^(\|[^|]*\|)\s*(.*)$")
 _BARE_NODE = re.compile(r'^"([^"]+)"$')
+_MERMAID_HEAD = re.compile(
+    r"^\s*(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|pie|mindmap|journey|timeline|gitGraph)\b"
+)
 
 _md = MarkdownIt(
     "commonmark",
@@ -104,12 +107,20 @@ def _fix_mermaid_bare_nodes(src: str) -> str:
     return "\n".join(out)
 
 
+def _ensure_mermaid_header(src: str) -> str:
+    """模型偶发省略首行图表类型(如直接写 `a["x"] --> b["y"]`),自动补 flowchart LR 避免解析报错。"""
+    stripped = src.lstrip()
+    if stripped and not _MERMAID_HEAD.match(stripped):
+        return "flowchart LR\n" + src
+    return src
+
+
 def _fence_rule(self, tokens, idx, options, env):
     # mermaid 块输出专用容器(前端渲染 + 源码文本后备);其余 fence 走默认 <pre><code>
     # add_render_rule 会把函数绑定到 renderer(首参 self);捕获的默认规则已是绑定方法,调用不传 self
     t = tokens[idx]
     if t.info and t.info.strip() == "mermaid":
-        body = html.escape(_fix_mermaid_bare_nodes(_quote_mermaid_labels(t.content)))
+        body = html.escape(_ensure_mermaid_header(_fix_mermaid_bare_nodes(_quote_mermaid_labels(t.content))))
         return f'<div class="mermaid">\n{body}</div>\n'
     return _default_fence(tokens, idx, options, env)
 
