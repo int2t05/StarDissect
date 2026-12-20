@@ -45,7 +45,7 @@ server/app/
   db.py              schema、去重入列、删除路径、存量库兼容
   net.py             外部请求的统一重试(传输层错误退避重试)
   refresh.py         刷新列表:star ∪ Trending → 补排缺报告的仓库
-  sync/syncer.py     star 全量拉取与入列
+  sync/syncer.py     star 拉取(全量 /user/starred 或指定 Star List)与入列
   sync/trending.py   auto-trend 抓取、解析、入列(不查 GitHub API)
   tasks/queue.py     任务队列(失败自动重排)
   agents/            prompts.py 提示词 · tools.py 仓库快照与工具 · runner.py 执行与落库 · websearch.py 检索降级链
@@ -99,7 +99,7 @@ docs/                PRD · TECH · UIUX · TODO
 
 ## 配置(.env)
 
-`GITHUB_TOKEN`、`AI_MODEL`、`AI_API_KEY`、`AI_BASE_URL`(可选)、`TAVILY_API_KEY` / `EXA_API_KEY`(可选,未填时检索降级到 DuckDuckGo)。`STARDISSECT_DATA` 可改数据目录。
+`GITHUB_TOKEN`、`GITHUB_STAR_LIST`(可选,逗号分隔的 Star List URL 或 slug;留空同步全部 star)、`AI_MODEL`、`AI_API_KEY`、`AI_BASE_URL`(可选)、`TAVILY_API_KEY` / `EXA_API_KEY`(可选,未填时检索降级到 DuckDuckGo)。`STARDISSECT_DATA` 可改数据目录。
 
 ## 测试
 

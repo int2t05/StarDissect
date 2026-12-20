@@ -83,7 +83,9 @@ async def _scheduled_refresh():
     try:
         if routes._flag(conn, "refreshing") == "1":
             return
-        token = config.load_settings(conn).get("github_token")
+        settings = config.load_settings(conn)
+        token = settings.get("github_token")
+        star_list = settings.get("github_star_list")
         if not token:
             logger.info("定时刷新跳过:未配置 GITHUB_TOKEN")
             return
@@ -93,7 +95,7 @@ async def _scheduled_refresh():
     from app import refresh
 
     try:
-        await refresh.refresh(connect(config.db_path()), token)
+        await refresh.refresh(connect(config.db_path()), token, star_list)
     except Exception:
         logger.exception("定时刷新失败(下轮重试)")
     finally:

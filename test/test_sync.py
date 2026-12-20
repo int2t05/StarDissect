@@ -105,3 +105,95 @@ def test_star_sync_backfills_github_id_of_trending_repo(conn):
     assert syncer.apply_stars(conn, [_star("o/trend", 42)]) == 0
     assert conn.execute("SELECT github_id FROM repos WHERE full_name='o/trend'").fetchone()["github_id"] == 42
     assert syncer.apply_stars(conn, [_star("o/trend", 42)]) == 0
+
+
+def test_parse_star_list_targets():
+    assert syncer.parse_star_list_targets(None) == []
+    assert syncer.parse_star_list_targets("  ") == []
+    assert syncer.parse_star_list_targets("https://github.com/stars/int2t05/lists/useful") == [("int2t05", "useful")]
+    assert syncer.parse_star_list_targets("https://github.com/stars/int2t05/lists/useful/?tab=stars, ai-tools") == [
+        ("int2t05", "useful"),
+        (None, "ai-tools"),
+    ]
+    with pytest.raises(ValueError):
+        syncer.parse_star_list_targets("https://example.com/stars/u/lists/l")
+    with pytest.raises(ValueError):
+        syncer.parse_star_list_targets("bad/slug/format")
+
+
+async def test_fetch_star_list_paginates_via_graphql():
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+        body = json.loads(request.content)
+        calls.append(body)
+        if "lists(first: 100)" in body["query"]:
+            assert body["variables"] == {"login": "int2t05"}
+            return httpx.Response(200, json={
+                "data": {"user": {"lists": {"nodes": [{"id": "UL_1", "name": "Useful", "slug": "useful"}]}}}
+            })
+        if body["variables"]["after"] is None:
+            return httpx.Response(200, json={
+                "data": {"node": {"items": {
+                    "pageInfo": {"hasNextPage": True, "endCursor": "c1"},
+                    "nodes": [{
+                        "databaseId": 101,
+                        "nameWithOwner": "o/first",
+                        "description": "first",
+                        "primaryLanguage": {"name": "Python"},
+                        "defaultBranchRef": {"name": "main"},
+                        "isFork": False,
+                        "isArchived": False,
+                    }],
+                }}}
+            })
+        return httpx.Response(200, json={
+            "data": {"node": {"items": {
+                "pageInfo": {"hasNextPage": False, "endCursor": None},
+                "nodes": [{
+                    "databaseId": 102,
+                    "nameWithOwner": "o/second",
+                    "description": None,
+                    "primaryLanguage": None,
+                    "defaultBranchRef": {"name": "master"},
+                    "isFork": False,
+                    "isArchived": True,
+                }],
+            }}}
+        })
+
+    items = await syncer.fetch_star_list("tok", "useful", "int2t05", transport=httpx.MockTransport(handler))
+    assert len(calls) == 3
+    assert [i["repo"]["full_name"] for i in items] == ["o/first", "o/second"]
+    assert items[0]["repo"]["language"] == "Python"
+    assert items[1]["repo"]["archived"] is True
+
+
+async def test_fetch_star_list_missing_slug_raises():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={
+            "data": {"viewer": {"lists": {"nodes": [{"id": "UL_1", "name": "Other", "slug": "other"}]}}}
+        })
+
+    with pytest.raises(RuntimeError, match="未找到 Star List"):
+        await syncer.fetch_star_list("tok", "useful", None, transport=httpx.MockTransport(handler))
+
+
+async def test_refresh_passes_star_list_to_fetch_stars(conn, monkeypatch):
+    seen = {}
+
+    async def fake_stars(token, star_list=None):
+        seen["token"] = token
+        seen["star_list"] = star_list
+        return [_star("o/useful", 7)]
+
+    async def fake_dates(base=None):
+        return []
+
+    monkeypatch.setattr(syncer, "fetch_stars", fake_stars)
+    monkeypatch.setattr(refresh.trending, "fetch_dates", fake_dates)
+
+    result = await refresh.refresh(conn, "tok", "https://github.com/stars/int2t05/lists/useful")
+    assert seen == {"token": "tok", "star_list": "https://github.com/stars/int2t05/lists/useful"}
+    assert result == {"stars": 1, "trending": 0, "queued": 1, "errors": []}

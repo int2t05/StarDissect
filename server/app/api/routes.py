@@ -36,13 +36,13 @@ def _set_flag(conn, key: str, value: str) -> None:
 
 # ---------- 刷新仓库列表 ----------
 
-async def _run_refresh(token: str):
+async def _run_refresh(token: str, star_list: str | None = None):
     from app import refresh
 
     conn = connect(config.db_path())
     result = {"stars": 0, "trending": 0, "queued": 0, "errors": ["刷新失败"]}
     try:
-        result = await refresh.refresh(conn, token)
+        result = await refresh.refresh(conn, token, star_list)
     except Exception:  # noqa: BLE001 —— 失败记日志,结果里带上原因,标记复位
         logger.exception("刷新列表失败")
     finally:
@@ -56,11 +56,13 @@ async def start_refresh(bg: BackgroundTasks, conn=Depends(get_conn)):
     """刷新仓库列表:star ∪ Trending 去重后,补排缺报告的仓库。后台执行,进行中重复触发合并。"""
     if _flag(conn, "refreshing") == "1":
         return {"started": True, "merged": True}
-    token = config.load_settings(conn).get("github_token")
+    settings = config.load_settings(conn)
+    token = settings.get("github_token")
+    star_list = settings.get("github_star_list")
     if not token:
         raise HTTPException(400, "未配置 GITHUB_TOKEN")
     _set_flag(conn, "refreshing", "1")
-    bg.add_task(_run_refresh, token)
+    bg.add_task(_run_refresh, token, star_list)
     return {"started": True, "merged": False}
 
 

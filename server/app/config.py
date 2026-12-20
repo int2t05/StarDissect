@@ -10,6 +10,7 @@ ENV_SEED_MAP = {
     "AI_API_KEY": "ai_api_key",
     "AI_MODEL": "ai_model",
     "GITHUB_TOKEN": "github_token",
+    "GITHUB_STAR_LIST": "github_star_list",
     "TAVILY_API_KEY": "tavily_api_key",
     "EXA_API_KEY": "exa_api_key",
 }

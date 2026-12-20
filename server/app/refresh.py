@@ -23,13 +23,15 @@ def enqueue_missing(conn: sqlite3.Connection) -> int:
     return len(rows)
 
 
-async def refresh(conn: sqlite3.Connection, token: str) -> dict:
+async def refresh(conn: sqlite3.Connection, token: str, star_list: str | None = None) -> dict:
     """一轮刷新:同步 star → 读取 Trending 最新一期 → 补排缺报告的仓库。
+    指定 star_list 时仅拉取对应的 GitHub Star List(逗号分隔),否则拉取全量 /user/starred。
     两个来源各自独立:一边失败不影响另一边,失败原因记在 errors 里返回。"""
     errors: list[str] = []
     stars = 0
     try:
-        stars = syncer.apply_stars(conn, await syncer.fetch_stars(token))
+        items = await (syncer.fetch_stars(token, star_list) if star_list else syncer.fetch_stars(token))
+        stars = syncer.apply_stars(conn, items)
     except Exception as e:  # noqa: BLE001 —— 来源失败不阻断另一来源
         logger.exception("star 同步失败")
         errors.append(f"star 同步失败({type(e).__name__})")
