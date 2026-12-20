@@ -15,7 +15,7 @@ echo "✓ 已推送 origin/main"
 
 ssh int2t@192.168.2.172 '
   set -e
-  cd ~/projects/StarDissect
+  cd ~/Projects/StarDissect
   for i in 1 2 3; do git pull -q origin main 2>/dev/null && break; sleep 5; done
   echo "✓ 服务器代码: $(git log --oneline -1)"
   [ -f data/app.db ] && cp data/app.db "data/app.db.bak-$(date +%Y%m%d%H%M)" && echo "✓ 数据库已备份"
