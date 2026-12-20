@@ -316,7 +316,8 @@ def test_prompt_declares_style_rules_and_forbids_source():
     assert "不写证据块" in text and '标识符["标签"]' in text
     assert "1600 字以内" in text and "最多 2 张" in text
     assert "web_fetch" in text and "内联软链接" in text
-    assert "emoji" in text and "老手分享经验" in text
+    assert "emoji" in text and "老手分享口吻" in text
+    assert "踩坑提醒" in text and "总而言之" in text
     assert not hasattr(prompts, "CLASSIFIER_INSTRUCTIONS")  # 不再有分类提示词
 
 
