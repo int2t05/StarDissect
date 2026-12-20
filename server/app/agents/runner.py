@@ -57,7 +57,7 @@ ANALYZER_TOOLS = [tools.repo_overview, tools.list_tree, tools.read_doc, tools.fe
 
 class Section(BaseModel):
     title: str
-    body: str = Field(description="Markdown 正文,含证据块语法")
+    body: str = Field(description="Markdown 纯正文,不含证据块或文末参考资料")
 
 
 class ReportDraft(BaseModel):
