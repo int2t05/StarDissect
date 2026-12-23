@@ -40,7 +40,7 @@ async def test_refresh_requires_token_and_runs_in_background(client, monkeypatch
     conn.commit()
     calls = []
 
-    async def fake_refresh(conn_, token):
+    async def fake_refresh(conn_, token, star_list=None):
         calls.append(token)
         return {"stars": 1, "trending": 0, "queued": 1, "errors": []}
 
